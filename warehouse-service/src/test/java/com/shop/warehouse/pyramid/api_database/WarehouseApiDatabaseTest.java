@@ -12,6 +12,8 @@ import org.springframework.test.context.web.WebAppConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.*;
@@ -36,28 +38,40 @@ class WarehouseApiDatabaseTest {
     @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
     @Autowired private WebApplicationContext context;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private PlatformTransactionManager transactions;
     @Autowired private ObjectMapper mapper;
     @Autowired private Clock clock;
     private MockMvc mvc;
-    private String storeId;
+    private final String storeId = "S-1";
     private String deliveryId;
+    private long deliverySequence;
     private static final Instant RECEIVED = Instant.parse("2026-10-09T11:00:00Z");
     /**
-     * Через SQL создаёт отдельный магазин и поставку с одной строкой в ожидании расчёта. Сообщение Kafka для
-     * подготовки не требуется.
+     * В существующем S-1 получает очередной номер приёмки и создаёт одну ожидающую расчёта
+     * поставку с уникальным идентификатором. Справочник магазинов создаёт Flyway.
      */
     @BeforeEach void prepare() {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build(); storeId="S-"+UUID.randomUUID(); deliveryId="D-"+UUID.randomUUID();
-        jdbc.update("INSERT INTO stores(store_id,city,delivery_sequence) VALUES(?,'MOSCOW',1)",storeId);
-        jdbc.update("INSERT INTO deliveries(store_id,delivery_id,delivery_sequence,fingerprint,state,received_at,next_attempt_at,original_payload) VALUES(?,?,1,?,'WAITING_PRICING',?,?,?::jsonb)",storeId,deliveryId,"b".repeat(64),Timestamp.from(RECEIVED),Timestamp.from(clock.instant().plusSeconds(3600)),"{}");
+        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        deliveryId = "D-" + UUID.randomUUID();
+        deliverySequence = jdbc.queryForObject("""
+                UPDATE stores SET delivery_sequence = delivery_sequence + 1
+                WHERE store_id = ? RETURNING delivery_sequence
+                """, Long.class, storeId);
+        jdbc.update("""
+                INSERT INTO deliveries(store_id,delivery_id,delivery_sequence,fingerprint,state,received_at,next_attempt_at,original_payload)
+                VALUES(?,?,?,?,'WAITING_PRICING',?,?,?::jsonb)
+                """, storeId, deliveryId, deliverySequence, "b".repeat(64),
+                Timestamp.from(RECEIVED), Timestamp.from(clock.instant().plusSeconds(3600)), "{}");
         jdbc.update("INSERT INTO delivery_items(store_id,delivery_id,line_id,product_id,product_type,short_name,description,quantity,purchase_price,currency) VALUES(?,?,'L-1','P-1','NON_FOOD','Мыло','Описание',10,100.00,'RUB')",storeId,deliveryId);
     }
     /**
-     * Удаляет только свою поставку и магазин, начиная с зависимых строк. Начальные данные миграций
-     * сохраняются.
+     * Удаляет только свою поставку и связанные с ней строки. Оба магазина и счётчик
+     * первой приёмки сохраняются для следующих сценариев.
      */
     @AfterEach void cleanup() {
-        for(String table:List.of("warehouse_outbox","received_events","delivery_items","deliveries","stores")) jdbc.update("DELETE FROM "+table+" WHERE store_id=?",storeId);
+        for (String table : List.of("warehouse_outbox", "received_events", "delivery_items", "deliveries")) {
+            jdbc.update("DELETE FROM " + table + " WHERE store_id=? AND delivery_id=?", storeId, deliveryId);
+        }
     }
 
     /**
@@ -68,7 +82,7 @@ class WarehouseApiDatabaseTest {
     void readsPreparedDelivery() throws Exception {
         View view=read(mvc.perform(get(path())).andExpect(status().isOk()).andReturn());
         assertThat(view.storeId()).isEqualTo(storeId); assertThat(view.deliveryId()).isEqualTo(deliveryId);
-        assertThat(view.deliverySequence()).isEqualTo(1); assertThat(view.state()).isEqualTo("WAITING_PRICING");
+        assertThat(view.deliverySequence()).isEqualTo(deliverySequence); assertThat(view.state()).isEqualTo("WAITING_PRICING");
         assertThat(view.receivedAt()).isEqualTo(RECEIVED); assertThat(view.postedAt()).isNull(); assertThat(view.attemptCount()).isZero();
         assertThat(view.nextAttemptAt()).isEqualTo(clock.instant().plusSeconds(3600)); assertThat(view.lastError()).isNull();
         assertThat(view.items()).containsExactly(new Line("L-1","P-1","NON_FOOD","Мыло","Описание",10,"100.00","RUB",null,null,null,null));
@@ -93,7 +107,8 @@ class WarehouseApiDatabaseTest {
     @Test @DisplayName("WH-API-DB-003: чтение отсутствующей поставки не создаёт запись")
     void rejectsMissingRead() throws Exception {
         mvc.perform(get("/stores/"+storeId+"/deliveries/D-missing")).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM deliveries WHERE store_id=?",Integer.class,storeId)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT delivery_id FROM deliveries WHERE store_id=? AND delivery_id IN (?, 'D-missing')",
+                String.class, storeId, deliveryId)).containsExactly(deliveryId);
     }
 
     /**
@@ -103,7 +118,8 @@ class WarehouseApiDatabaseTest {
     @Test @DisplayName("WH-API-DB-004: повтор отсутствующей поставки не создаёт запись")
     void rejectsMissingRetry() throws Exception {
         mvc.perform(post("/stores/"+storeId+"/deliveries/D-missing/retry-pricing")).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM deliveries WHERE store_id=?",Integer.class,storeId)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT delivery_id FROM deliveries WHERE store_id=? AND delivery_id IN (?, 'D-missing')",
+                String.class, storeId, deliveryId)).containsExactly(deliveryId);
         assertThat(nextAttempt()).isEqualTo(clock.instant().plusSeconds(3600));
     }
 
@@ -162,9 +178,25 @@ class WarehouseApiDatabaseTest {
      */
     @Test @DisplayName("WH-API-DB-009: поставка чужого магазина не раскрывается")
     void rejectsOtherStore() throws Exception {
-        mvc.perform(get("/stores/S-other/deliveries/"+deliveryId)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+        mvc.perform(get("/stores/S-2/deliveries/"+deliveryId)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
         assertThat(read(mvc.perform(get(path())).andExpect(status().isOk()).andReturn()).storeId()).isEqualTo(storeId);
     }
+
+    /**
+     * При подготовке вырос номер приёмки S-1. Попытка сменить город S-2 должна отклоняться
+     * независимо от поставок. Проверяет обе привязки после отката транзакции.
+     */
+    @Test
+    void protectsCitiesWhileAllowingDeliverySequence() {
+        assertThatThrownBy(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            jdbc.update("UPDATE stores SET city='MOSCOW' WHERE store_id='S-2'");
+        })).rootCause().isInstanceOfSatisfying(java.sql.SQLException.class,
+                error -> assertThat(error.getSQLState()).isEqualTo("23514"));
+        assertThat(jdbc.queryForList("SELECT store_id || '=' || city FROM stores ORDER BY store_id", String.class))
+                .containsExactly("S-1=MOSCOW", "S-2=SPB");
+    }
+
     /**
      * Возвращает адрес API чтения собственной поставки теста.
      *

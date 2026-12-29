@@ -28,4 +28,7 @@ public class StoreScopeEntity {
     @Column(name = "store_id", nullable = false, length = 64)
     private String storeId;
 
+    /** Название для выбора магазина покупателем и поставщиком. */
+    @Column(name = "display_name", nullable = false, length = 100)
+    private String displayName;
 }

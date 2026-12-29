@@ -58,10 +58,28 @@ export function element(tag, text = '', className = '') {
     return node;
 }
 
-/** Selects a fixture store from this tab, falling back to S-1; no cart identity is shared through localStorage. */
-export function selectedStore() {
+/**
+ * Заполняет список магазинов по настройкам STORE и восстанавливает выбор вкладки.
+ * Если сохранённый магазин отсутствует, выбирает первый по порядку из ответа.
+ * При ошибке загрузки страница не должна создавать корзину или отправлять поставку.
+ * @param {HTMLSelectElement} picker поле выбора магазина
+ * @returns {Promise<string>} адрес WAREHOUSE для формы поставщика
+ */
+export async function loadStorePicker(picker) {
+    const { stores, warehouseBaseUrl } = await api('/ui/config');
+    if (!Array.isArray(stores) || stores.length === 0) {
+        throw new Error('Список магазинов недоступен. Обновите страницу.');
+    }
     const saved = readState('shop:v1:store');
-    return saved === 'S-2' ? 'S-2' : 'S-1';
+    const options = [];
+    for (const { storeId, displayName } of stores) {
+        const option = element('option', `${storeId} · ${displayName}`);
+        option.value = storeId;
+        option.selected = storeId === saved;
+        options.push(option);
+    }
+    picker.replaceChildren(...options);
+    return warehouseBaseUrl;
 }
 
 /** Normalizes a decimal input to two digits using strings only; money never passes through Number/parseFloat. */

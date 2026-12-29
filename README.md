@@ -29,7 +29,9 @@
 docker compose up -d --build
 ```
 
-Откройте [магазин](http://localhost:6789/index.html). Выберите S-1 или S-2, отправьте товары через [форму поставщика](http://localhost:6789/send-to-kafka.html), дождитесь POSTED и обновите [каталог](http://localhost:6789/products.html).
+Откройте [магазин](http://localhost:6789/index.html). Выберите Москву (`S-1`) или Санкт-Петербург (`S-2`), отправьте товары через [форму поставщика](http://localhost:6789/send-to-kafka.html), дождитесь POSTED и обновите [каталог](http://localhost:6789/products.html).
+
+В STORE и WAREHOUSE ровно два магазина. Обе страницы загружают список через [GET /ui/config](http://localhost:6789/ui/config). Если в старой базе другой состав магазинов, миграция V4 остановит запуск и сохранит данные. [Как проверить справочники](CASES.md#два-магазина).
 
 Сервисы доступны на портах STORE — 6789, TARIFFS — 6790, WAREHOUSE — 6791; [Kafdrop](http://localhost:9000) — 9000. PostgreSQL — 34567, Kafka — 9092, Redis — 6379.
 

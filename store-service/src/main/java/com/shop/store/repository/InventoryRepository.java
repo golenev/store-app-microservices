@@ -2,6 +2,7 @@ package com.shop.store.repository;
 
 import com.shop.store.dto.Catalog;
 import com.shop.store.dto.Stock;
+import com.shop.store.dto.StoreOption;
 import com.shop.store.exception.ShopException;
 import com.shop.store.messaging.dto.PostedLine;
 import com.shop.store.model.ExistingStock;
@@ -11,6 +12,7 @@ import com.shop.store.entity.*;
 import com.shop.store.repository.jpa.*;
 import com.shop.store.model.*;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 import java.util.*;
 
@@ -31,6 +33,17 @@ public class InventoryRepository {
         this.stocks = stocks;
         this.stores = stores;
     }
+
+    /**
+     * Читает все магазины независимо от наличия товаров в каталоге.
+     * @return идентификаторы и названия в стабильном порядке по идентификатору
+     */
+    public List<StoreOption> storeOptions() {
+        return stores.findAll(Sort.by("storeId")).stream()
+                .map(store -> new StoreOption(store.getStoreId(), store.getDisplayName()))
+                .toList();
+    }
+
     /**
      * Проверяет, что магазин существует. Для неизвестного магазина выдаёт {@code NOT_FOUND}; новые магазины не
      * создаёт.

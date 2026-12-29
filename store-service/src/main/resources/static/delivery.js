@@ -1,4 +1,4 @@
-import { api, element, purchasePrice, readState, writeState, selectedStore } from './ui-common.js';
+import { api, element, purchasePrice, readState, writeState, loadStorePicker } from './ui-common.js';
 
 const form = document.querySelector('#delivery-form');
 const picker = document.querySelector('#store-id');
@@ -114,11 +114,11 @@ function onNew() {
     catch (failure) { notice(failure.message, true); }
 }
 
-/** Obtains the public warehouse URL from STORE and binds this educational supplier UI without credentials. */
+/** Получает магазины и адрес WAREHOUSE одним запросом. До загрузки настроек отправка недоступна. */
 async function start() {
     try {
-        picker.value = selectedStore(); controls();
-        warehouse = (await api('/ui/config')).warehouseBaseUrl;
+        controls();
+        warehouse = await loadStorePicker(picker);
         form.addEventListener('submit', onSend); picker.addEventListener('change', openStore);
         document.querySelector('#retry').addEventListener('click', onRetry); document.querySelector('#new-delivery').addEventListener('click', onNew);
         await openStore();

@@ -3,6 +3,7 @@ package com.shop.store.pyramid.api_database;
 import com.shop.store.codec.ShopCodec;
 import com.shop.store.codec.ShopInputValidator;
 import com.shop.store.controller.ShopController;
+import com.shop.store.controller.UiSettingsController;
 import com.shop.store.exception.ShopErrorHandler;
 import com.shop.store.repository.InventoryRepository;
 import com.shop.store.repository.CartRepository;
@@ -39,7 +40,10 @@ import java.time.*;
 @EnableWebMvc
 @EnableTransactionManagement
 @EnableJpaRepositories(basePackages = "com.shop.store.repository.jpa")
-@Import({GoodsReceiptRepository.class, GoodsReceiptService.class, ShopController.class, ShopErrorHandler.class, ShopCodec.class, ShopInputValidator.class, InventoryRepository.class, CartRepository.class, SubmissionRepository.class, CartService.class, SubmissionService.class, SubmissionTransactionService.class})
+@Import({GoodsReceiptRepository.class, GoodsReceiptService.class, ShopController.class, UiSettingsController.class,
+        ShopErrorHandler.class, ShopCodec.class, ShopInputValidator.class, InventoryRepository.class,
+        CartRepository.class, SubmissionRepository.class, CartService.class, SubmissionService.class,
+        SubmissionTransactionService.class})
 class StoreApiDatabaseConfig {
     /**
      * Включает такое же преобразование ошибок Hibernate в ошибки Spring, как production Spring Boot.
