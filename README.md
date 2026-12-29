@@ -7,7 +7,7 @@
 Учебный магазин на Java 21 и Spring Boot 3: приёмка поставок, расчёт продажных цен, каталог, корзины и оформление заявок. Проект появился после курсов QA.GURU и консультаций [Alexandr056](https://github.com/Alexandr056).
 
 - **WAREHOUSE** принимает поставки через Kafka, получает наценку от TARIFFS и передаёт товары в STORE.
-- **TARIFFS** управляет тарифными правилами и рассчитывает наценку; результаты кешируются в Redis.
+- **TARIFFS** выбирает наценку по актуальным правилам PostgreSQL. При приёмке WAREHOUSE отправляет отдельный `GET /tariffs/quote` для каждой строки поставки.
 - **STORE** хранит остатки, обслуживает независимые корзины и публикует оформленные заявки в Kafka.
 
 У каждого сервиса своя база PostgreSQL. STORE использует Spring Data JPA, WAREHOUSE и TARIFFS — JDBC. Интерфейс — HTML и JavaScript; автотесты — Java и Kotlin с Rest Assured, Selenide и Allure.
@@ -33,11 +33,13 @@ docker compose up -d --build
 
 В STORE и WAREHOUSE ровно два магазина. Обе страницы загружают список через [GET /ui/config](http://localhost:6789/ui/config). Если в старой базе другой состав магазинов, миграция V4 остановит запуск и сохранит данные. [Как проверить справочники](CASES.md#два-магазина).
 
-Сервисы доступны на портах STORE — 6789, TARIFFS — 6790, WAREHOUSE — 6791; [Kafdrop](http://localhost:9000) — 9000. PostgreSQL — 34567, Kafka — 9092, Redis — 6379.
+Сервисы доступны на портах STORE — 6789, TARIFFS — 6790, WAREHOUSE — 6791; [Kafdrop](http://localhost:9000) — 9000. PostgreSQL — 34567, Kafka — 9092.
+
+Изменение правила учитывается уже при следующем запросе тарифа. Цена имеющегося остатка меняется только при оприходовании новой поставки по [правилам приёмки](CASES.md#расчёт-тарифа-при-приёмке).
 
 Магазины и тарифные правила создаются миграциями Flyway. Исторические данные не мигрируются. Для остановки с сохранением данных: `docker compose down`.
 
-Для запуска из IDEA нужны JDK 21 и Maven 3.9+: поднимите инфраструктуру командой `docker compose up -d --wait postgres kafka redis`, импортируйте корневой `pom.xml` и запустите `TariffsServiceApplication`, `WarehouseServiceApplication`, `StoreServiceApplication`.
+Для запуска из IDEA нужны JDK 21 и Maven 3.9+: поднимите инфраструктуру командой `docker compose up -d --wait postgres kafka`, импортируйте корневой `pom.xml` и запустите `TariffsServiceApplication`, `WarehouseServiceApplication`, `StoreServiceApplication`.
 
 ## Проверки
 

@@ -72,7 +72,13 @@
         ],
         "responses": {
           "200": {
-            "description": "Коэффициент и версия выбранного правила.",
+            "description": "Наценка и версия правила, выбранного из PostgreSQL для текущего запроса.",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": { "type": "string", "const": "no-store" }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -143,7 +149,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Правила из БД; quote-кеш не изменяется.",
+            "description": "Текущие правила из БД.",
             "content": {
               "application/json": {
                 "schema": {
@@ -192,7 +198,7 @@
         "parameters": [],
         "responses": {
           "201": {
-            "description": "Новое правило версии 1; кеш не сбрасывается.",
+            "description": "Новое правило версии 1.",
             "content": {
               "application/json": {
                 "schema": {
@@ -334,7 +340,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Версия увеличена; заполненный кеш сохранён.",
+            "description": "Версия увеличена. Следующий расчёт учитывает изменения.",
             "content": {
               "application/json": {
                 "schema": {
@@ -414,7 +420,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Правило удалено; кеш не сброшен."
+            "description": "Правило удалено и больше не участвует в расчётах."
           },
           "400": {
             "description": "VALIDATION_ERROR: недопустимые идентификаторы/параметры.",
@@ -428,57 +434,6 @@
           },
           "404": {
             "description": "NOT_FOUND в пределах указанного магазина.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "./schemas/shop-v1.schema.json#/$defs/ErrorResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "INTERNAL_ERROR без stack trace и секретов.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "./schemas/shop-v1.schema.json#/$defs/ErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "DEPENDENCY_UNAVAILABLE. Неопределённый результат изменяющей операции восстанавливается прежним ключом и параметрами.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "./schemas/shop-v1.schema.json#/$defs/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/tariffs/cache/reset": {
-      "post": {
-        "tags": [
-          "TARIFFS"
-        ],
-        "operationId": "resetTariffCache",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Сброшен только namespace tariff-quotes; при недоступном Redis — 503.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "./schemas/shop-v1.schema.json#/$defs/CacheResetResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "VALIDATION_ERROR: недопустимые идентификаторы/параметры.",
             "content": {
               "application/json": {
                 "schema": {

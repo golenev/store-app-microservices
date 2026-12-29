@@ -34,7 +34,7 @@ class TariffCrudPostgresTest {
     private final Set<UUID> created = new HashSet<>();
 
     /**
-     * Собирает только компоненты работы с правилами и проверки полей. HTTP-сервер, Redis и другие сервисы не
+     * Собирает только компоненты работы с правилами и проверки полей. HTTP-сервер и другие сервисы не
      * запускает.
      */
     @org.springframework.context.annotation.Configuration @EnableTransactionManagement
@@ -122,7 +122,7 @@ class TariffCrudPostgresTest {
     /**
      * TAR-CRUD-003-DB. Заменяет правило версии 1: {@code FOOD}, нижняя граница 5.00, верхнего предела нет,
      * наценка 0.30. После сохранения транзакции проверяет прежний UUID, версию 2 и все новые поля повторным
-     * чтением. Выполняются блокировка и UPDATE в PostgreSQL; Redis не используется.
+     * чтением. Выполняются блокировка и UPDATE в PostgreSQL.
      */
     @Test @DisplayName("TAR-CRUD-003-DB: полная замена и версия 2")
     void replacesRule() {

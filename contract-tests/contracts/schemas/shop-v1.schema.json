@@ -572,24 +572,6 @@
         }
       }
     },
-    "CacheResetResponse": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "cache",
-        "resetAt"
-      ],
-      "properties": {
-        "cache": {
-          "const": "tariff-quotes"
-        },
-        "resetAt": {
-          "type": "string",
-          "format": "date-time",
-          "pattern": "Z$"
-        }
-      }
-    },
     "DeliveryViewLine": {
       "type": "object",
       "additionalProperties": false,

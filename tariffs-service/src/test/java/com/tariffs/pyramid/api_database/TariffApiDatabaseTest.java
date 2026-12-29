@@ -24,8 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Проверяет создание, чтение, замену и удаление правил через контроллеры TARIFFS и отдельный PostgreSQL в
  * контейнере. MockMvc обрабатывает запросы без сетевого HTTP-сервера; схема создаётся миграциями сервиса.
- * Подготовка SQL сохраняется до запроса, результат читается после завершения транзакции сервиса. Расчёт
- * наценки и Redis не проверяются.
+ * Подготовка SQL сохраняется до запроса. Для расчёта наценки используется настоящий сервис выбора правила.
  */
 @Tag("api-database") @Testcontainers @WebAppConfiguration @SpringJUnitConfig(TariffApiDatabaseConfig.class)
 class TariffApiDatabaseTest {
@@ -45,6 +44,36 @@ class TariffApiDatabaseTest {
      * Удаляет только правила города текущего теста. Начальные данные миграций сохраняются.
      */
     @AfterEach void cleanup() { jdbc.update("DELETE FROM tariff_rules WHERE city_id=?",cityId); }
+
+    /**
+     * Для одной и той же позиции запрашивает наценку до и после изменения правила в PostgreSQL.
+     * Следующий запрос должен увидеть новую ставку и версию, а после удаления правила вернуть 404.
+     */
+    @Test
+    @DisplayName("При повторном запросе тарифа видны изменения и удаление правила")
+    void quotesCurrentRuleOnEveryRequest() throws Exception {
+        UUID id = insertRule();
+        var quote = get("/tariffs/quote")
+                .param("cityId", cityId).param("productType", "NON_FOOD")
+                .param("currency", "RUB").param("purchasePrice", "100.00");
+
+        mvc.perform(quote).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.tariffRuleId").value(id.toString()))
+                .andExpect(jsonPath("$.tariffVersion").value(1))
+                .andExpect(jsonPath("$.markupRate").value("0.20"));
+
+        jdbc.update("UPDATE tariff_rules SET markup_rate=0.30, version=2 WHERE tariff_rule_id=?", id);
+        mvc.perform(quote).andExpect(status().isOk())
+                .andExpect(jsonPath("$.tariffRuleId").value(id.toString()))
+                .andExpect(jsonPath("$.tariffVersion").value(2))
+                .andExpect(jsonPath("$.markupRate").value("0.30"));
+
+        jdbc.update("DELETE FROM tariff_rules WHERE tariff_rule_id=?", id);
+        mvc.perform(quote).andExpect(status().isNotFound())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.code").value("TARIFF_NOT_FOUND"));
+    }
 
     /**
      * TAR-CRUD-001-API-DB. Отправляет POST с допустимыми условиями. Проверяет все поля созданного правила, его
