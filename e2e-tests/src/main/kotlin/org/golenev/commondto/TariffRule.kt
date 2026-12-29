@@ -13,7 +13,7 @@ data class TariffRule(
     /**
      * Тип товара, используемый при выборе тарифного правила.
      */
-    val productType: String,
+    val productType: ProductType,
     /**
      * Идентификатор города, для которого действует тарифное правило.
      */

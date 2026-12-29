@@ -5,11 +5,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 import static com.shop.contracts.ContractSupport.JSON;
 import static com.shop.contracts.ContractSupport.schema;
@@ -23,7 +25,7 @@ class EventContractTest {
     }
 
     /** Тестовая позиция поставки сохраняет purchasePrice строкой при чтении и записи JSON. */
-    private record DeliveryItem(String lineId, String productId, String productType, String shortName,
+    private record DeliveryItem(String lineId, UUID productId, ProductType productType, String shortName,
                                 String description, int quantity, String purchasePrice, String currency) {
     }
 
@@ -46,7 +48,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -84,7 +86,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -125,7 +127,7 @@ class EventContractTest {
                     "items": [
                       {
                         "stockItemId": "b4000000-0000-4000-8000-000000000001",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "shortName": "Мыло",
                         "quantity": 3,
                         "unitPrice": "120.00",
@@ -160,7 +162,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -174,10 +176,57 @@ class EventContractTest {
                 """);
         DeliveryPayload payload = JSON.treeToValue(event.path("payload"), DeliveryPayload.class);
 
+        assertEquals(UUID.fromString("b1000000-0000-4000-8000-000000000001"), payload.items().getFirst().productId());
+        assertEquals(ProductType.NON_FOOD, payload.items().getFirst().productType());
         assertEquals("100.00", payload.items().getFirst().purchasePrice());
         assertEquals(new BigDecimal("100.00"), new BigDecimal(payload.items().getFirst().purchasePrice()));
         assertEquals("Мыло", payload.items().getFirst().shortName());
         assertEquals(event.path("payload"), JSON.valueToTree(payload));
+    }
+
+    /**
+     * Сериализует строку поставки каждой категории. Код категории и UUID должны пройти проверку
+     * схемы и сохраниться при обратном чтении в типизированную модель.
+     *
+     * @param productType тип товара из перечня контракта
+     */
+    @ParameterizedTest
+    @EnumSource(ProductType.class)
+    void acceptsEachProductType(ProductType productType) throws Exception {
+        DeliveryItem item = new DeliveryItem("L-1", UUID.fromString("b1000000-0000-4000-8000-000000000001"),
+                productType, "Товар", "Позиция поставки", 10, "100.00", "RUB");
+        JsonNode line = JSON.valueToTree(item);
+
+        assertTrue(schema("DeliveryLine").validate(line).isEmpty());
+        assertEquals(item, JSON.treeToValue(line, DeliveryItem.class));
+    }
+
+    /**
+     * В строке с корректным UUID в верхнем регистре заменяет код на старый идентификатор,
+     * сокращённый UUID или UUID с недопустимым символом. Схема должна отвергнуть замену.
+     *
+     * @param productId некорректный код товара
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"P-1", "1-1-1-1-1", "g1000000-0000-4000-8000-000000000001"})
+    void rejectsMalformedProductIdentifier(String productId) throws Exception {
+        ObjectNode line = (ObjectNode) JSON.readTree("""
+                {
+                  "lineId": "L-1",
+                  "productId": "B1000000-0000-4000-8000-000000000001",
+                  "productType": "DRY_FOOD",
+                  "shortName": "Рис",
+                  "description": "Длиннозёрный",
+                  "quantity": 10,
+                  "purchasePrice": "100.00",
+                  "currency": "RUB"
+                }
+                """);
+        var deliveryLine = schema("DeliveryLine");
+        assertTrue(deliveryLine.validate(line).isEmpty());
+
+        line.put("productId", productId);
+        assertFalse(deliveryLine.validate(line).isEmpty());
     }
 
     /** Подставляет большую денежную строку в поставку; схема принимает её, а тестовая модель сохраняет все цифры. */
@@ -195,7 +244,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -230,7 +279,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -264,7 +313,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -299,7 +348,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -331,7 +380,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -363,7 +412,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -397,7 +446,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -432,7 +481,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -464,7 +513,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -495,7 +544,7 @@ class EventContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",

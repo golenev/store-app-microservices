@@ -58,7 +58,8 @@ def check_source(path, root):
     for imported in re.findall(r"^import (?:static )?([^;]+);", source, re.MULTILINE):
         if imported.startswith(root + "."):
             target = layer_of(imported, root)
-            if target not in ALLOWED[layer]:
+            product_enum = layer == "entity" and imported == root + ".model.ProductType"
+            if target not in ALLOWED[layer] and not product_enum:
                 errors.append(f"{layer} не должен зависеть от {target}: {imported}")
         elif any(imported.startswith(other + ".") for other in SERVICES.values() if other != root):
             errors.append(f"зависимость от production-класса соседнего сервиса: {imported}")

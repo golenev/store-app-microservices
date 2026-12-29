@@ -1,4 +1,4 @@
-import { api, element, purchasePrice, readState, writeState, loadStorePicker } from './ui-common.js';
+import { api, element, productTypes, productUuid, purchasePrice, readState, writeState, loadStorePicker } from './ui-common.js';
 
 const form = document.querySelector('#delivery-form');
 const picker = document.querySelector('#store-id');
@@ -51,16 +51,27 @@ async function openStore() {
     finally { busy = false; controls(); render(); }
 }
 
-/** Validates supplier input and creates one immutable DeliveryReceived envelope; prices are normalized without floating point. */
+/** Заменяет только код в редактируемой форме. Отправленная поставка и её повтор сохраняют исходный код. */
+function generateProductId() {
+    if (busy || record) return;
+    const input = form.elements.productId;
+    input.value = crypto.randomUUID();
+    input.select();
+    notice();
+}
+
+/** Проверяет UUID, тип и поля товара до сохранения события. Суммы остаются десятичными строками. */
 function envelope() {
     const values = new FormData(form);
     const quantity = Number(values.get('quantity'));
-    const productId = values.get('productId').trim(), shortName = values.get('shortName').trim(), description = values.get('description');
-    if (!/^[A-Za-z0-9._:-]{1,64}$/.test(productId)) throw new Error('Код продукта: 1–64 латинских символа, цифры, . _ : -');
+    const productId = productUuid(values.get('productId'));
+    const productType = values.get('type');
+    const shortName = values.get('shortName').trim(), description = values.get('description');
+    if (!Object.hasOwn(productTypes, productType)) throw new Error('Выберите тип товара.');
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 2147483647) throw new Error('Количество: целое число от 1 до 2147483647.');
     if ([...shortName].length < 1 || [...shortName].length > 255 || [...description].length > 2000) throw new Error('Название: 1–255 символов. Описание: до 2000 символов.');
     return { eventId: crypto.randomUUID(), eventType: 'DeliveryReceived', schemaVersion: 1, occurredAt: new Date().toISOString(), storeId: store,
-        payload: { deliveryId: `D-${crypto.randomUUID()}`, items: [{ lineId: 'L-1', productId, productType: values.get('type'), shortName, description,
+        payload: { deliveryId: `D-${crypto.randomUUID()}`, items: [{ lineId: 'L-1', productId, productType, shortName, description,
             quantity, purchasePrice: purchasePrice(values.get('purchasePrice')), currency: 'RUB' }] } };
 }
 
@@ -119,6 +130,10 @@ async function start() {
     try {
         controls();
         warehouse = await loadStorePicker(picker);
+        for (const [code, label] of Object.entries(productTypes)) {
+            form.elements.type.add(new Option(label, code));
+        }
+        document.querySelector('#generate-product-id').addEventListener('click', generateProductId);
         form.addEventListener('submit', onSend); picker.addEventListener('change', openStore);
         document.querySelector('#retry').addEventListener('click', onRetry); document.querySelector('#new-delivery').addEventListener('click', onNew);
         await openStore();

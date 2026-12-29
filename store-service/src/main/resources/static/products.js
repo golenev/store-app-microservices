@@ -1,4 +1,4 @@
-import { api, element, readState, writeState, loadStorePicker } from './ui-common.js';
+import { api, element, productTypes, readState, writeState, loadStorePicker } from './ui-common.js';
 
 const picker = document.querySelector('#store-id');
 const message = document.querySelector('#message');
@@ -39,7 +39,8 @@ function render() {
     products.replaceChildren(); cartItems.replaceChildren();
     for (const item of catalog?.items || []) {
         const card = element('article', '', 'product-item'); card.dataset.productId = item.productId;
-        card.append(element('h3', item.shortName), element('p', item.description), element('p', `${item.unitPrice} ₽`, 'price'), element('p', `Доступно: ${item.availableQuantity}`, 'stock'));
+        card.append(element('h3', item.shortName), element('span', productTypes[item.productType] ?? item.productType, 'product-type'),
+            element('p', item.description), element('p', `${item.unitPrice} ₽`, 'price'), element('p', `Доступно: ${item.availableQuantity}`, 'stock'));
         const form = element('form'); form.dataset.stock = item.stockItemId;
         const label = element('label', 'Количество в корзине'); const input = element('input');
         input.name = 'quantity'; input.type = 'number'; input.min = '1'; input.max = String(item.availableQuantity); input.required = true;

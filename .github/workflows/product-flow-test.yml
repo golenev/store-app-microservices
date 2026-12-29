@@ -146,7 +146,7 @@ jobs:
           docker compose up -d --no-deps --force-recreate --no-build --wait --wait-timeout 180 store-service tariffs-service warehouse-service
           test "$(docker compose exec -T -e PGPASSWORD=store_local postgres psql -h localhost -U store_app -d store_db -Atc 'SELECT count(*) FROM orders WHERE id=987654321')" = 1
           test "$(docker compose exec -T -e PGPASSWORD=tariffs_local postgres psql -h localhost -U tariffs_app -d tariffs_db -Atc 'SELECT count(*) FROM tariffs')" = 7
-          test "$(docker compose exec -T -e PGPASSWORD=tariffs_local postgres psql -h localhost -U tariffs_app -d tariffs_db -Atc 'SELECT count(*) FROM tariff_rules')" = 14
+          test "$(docker compose exec -T -e PGPASSWORD=tariffs_local postgres psql -h localhost -U tariffs_app -d tariffs_db -Atc 'SELECT count(*) FROM tariff_rules')" = 30
           test "$(docker compose exec -T -e PGPASSWORD=warehouse_local postgres psql -h localhost -U warehouse_app -d warehouse_db -Atc 'SELECT count(*) FROM stores')" = 2
           curl --fail --silent http://localhost:6791/stores/S-1/deliveries/D-1 | jq -e '.state == "POSTED" and .deliverySequence == 1 and .items[0].salePrice == "120.00"'
           test "$(docker compose exec -T -e PGPASSWORD=warehouse_local postgres psql -h localhost -U warehouse_app -d warehouse_db -Atc "SELECT count(*) FROM warehouse_outbox WHERE store_id='S-1' AND delivery_id='D-1' AND publication_status='PUBLISHED'")" = 1

@@ -1,5 +1,6 @@
 package com.shop.warehouse.pyramid.api_database;
 
+import com.shop.warehouse.model.ProductType;
 import com.shop.warehouse.dto.Line;
 import com.shop.warehouse.dto.View;
 
@@ -44,6 +45,7 @@ class WarehouseApiDatabaseTest {
     private MockMvc mvc;
     private final String storeId = "S-1";
     private String deliveryId;
+    private final String productId = UUID.randomUUID().toString();
     private long deliverySequence;
     private static final Instant RECEIVED = Instant.parse("2026-10-09T11:00:00Z");
     /**
@@ -62,7 +64,11 @@ class WarehouseApiDatabaseTest {
                 VALUES(?,?,?,?,'WAITING_PRICING',?,?,?::jsonb)
                 """, storeId, deliveryId, deliverySequence, "b".repeat(64),
                 Timestamp.from(RECEIVED), Timestamp.from(clock.instant().plusSeconds(3600)), "{}");
-        jdbc.update("INSERT INTO delivery_items(store_id,delivery_id,line_id,product_id,product_type,short_name,description,quantity,purchase_price,currency) VALUES(?,?,'L-1','P-1','NON_FOOD','Мыло','Описание',10,100.00,'RUB')",storeId,deliveryId);
+        jdbc.update("""
+                INSERT INTO delivery_items(store_id,delivery_id,line_id,product_id,product_type,short_name,
+                                           description,quantity,purchase_price,currency)
+                VALUES(?,?,'L-1',?,?,'Мыло','Описание',10,100.00,'RUB')
+                """, storeId, deliveryId, productId, ProductType.NON_FOOD.name());
     }
     /**
      * Удаляет только свою поставку и связанные с ней строки. Оба магазина и счётчик
@@ -85,7 +91,7 @@ class WarehouseApiDatabaseTest {
         assertThat(view.deliverySequence()).isEqualTo(deliverySequence); assertThat(view.state()).isEqualTo("WAITING_PRICING");
         assertThat(view.receivedAt()).isEqualTo(RECEIVED); assertThat(view.postedAt()).isNull(); assertThat(view.attemptCount()).isZero();
         assertThat(view.nextAttemptAt()).isEqualTo(clock.instant().plusSeconds(3600)); assertThat(view.lastError()).isNull();
-        assertThat(view.items()).containsExactly(new Line("L-1","P-1","NON_FOOD","Мыло","Описание",10,"100.00","RUB",null,null,null,null));
+        assertThat(view.items()).containsExactly(new Line("L-1",productId,ProductType.NON_FOOD,"Мыло","Описание",10,"100.00","RUB",null,null,null,null));
     }
 
     /**
@@ -158,7 +164,7 @@ class WarehouseApiDatabaseTest {
     void readsDirectUpdate() throws Exception {
         jdbc.update("UPDATE delivery_items SET quantity=3,purchase_price=105.25 WHERE store_id=? AND delivery_id=?",storeId,deliveryId);
         View view=read(mvc.perform(get(path())).andExpect(status().isOk()).andReturn());
-        assertThat(view.items()).containsExactly(new Line("L-1","P-1","NON_FOOD","Мыло","Описание",3,"105.25","RUB",null,null,null,null));
+        assertThat(view.items()).containsExactly(new Line("L-1",productId,ProductType.NON_FOOD,"Мыло","Описание",3,"105.25","RUB",null,null,null,null));
     }
 
     /**

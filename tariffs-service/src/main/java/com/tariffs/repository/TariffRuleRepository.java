@@ -1,6 +1,7 @@
 package com.tariffs.repository;
 
 import com.tariffs.dto.RuleRequest;
+import com.tariffs.model.ProductType;
 import com.tariffs.model.Rule;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -32,18 +33,18 @@ public class TariffRuleRepository {
      * исключает. Возвращает не более двух правил: этого достаточно, чтобы сервис различил отсутствие,
      * единственное совпадение и неоднозначный выбор.
      *
-     * @param productType тип товара: {@code FOOD} или {@code NON_FOOD}
+     * @param productType категория товара для поиска подходящей наценки
      * @param cityId идентификатор города, для которого выбирается тариф
      * @param currency код валюты; в текущем контракте разрешён {@code RUB}
      * @param price закупочная цена как точное десятичное число
      * @return найденные тарифные правила; при отсутствии совпадений список пуст
      */
-    public List<Rule> matching(String productType, String cityId, String currency, BigDecimal price) {
+    public List<Rule> matching(ProductType productType, String cityId, String currency, BigDecimal price) {
         return jdbc.query("""
                 SELECT * FROM tariff_rules WHERE product_type=? AND city_id=? AND currency=?
                 AND lower_bound <= ? AND (upper_bound IS NULL OR upper_bound > ?)
                 ORDER BY tariff_rule_id LIMIT 2
-                """, this::map, productType, cityId, currency, price, price);
+                """, this::map, productType.name(), cityId, currency, price, price);
     }
 
     /**
@@ -104,7 +105,7 @@ public class TariffRuleRepository {
         jdbc.update("""
                 INSERT INTO tariff_rules(tariff_rule_id,version,product_type,city_id,currency,lower_bound,upper_bound,markup_rate)
                 VALUES(?,1,?,?,?,?,?,?)
-                """, id, request.productType(), request.cityId(), request.currency(),
+                """, id, request.productType().name(), request.cityId(), request.currency(),
                 new BigDecimal(request.lowerBound()), decimalOrNull(request.upperBound()), new BigDecimal(request.markupRate()));
     }
 
@@ -119,7 +120,7 @@ public class TariffRuleRepository {
         jdbc.update("""
                 UPDATE tariff_rules SET version=version+1,product_type=?,city_id=?,currency=?,
                 lower_bound=?,upper_bound=?,markup_rate=? WHERE tariff_rule_id=?
-                """, request.productType(), request.cityId(), request.currency(), new BigDecimal(request.lowerBound()),
+                """, request.productType().name(), request.cityId(), request.currency(), new BigDecimal(request.lowerBound()),
                 decimalOrNull(request.upperBound()), new BigDecimal(request.markupRate()), id);
     }
 
@@ -151,7 +152,7 @@ public class TariffRuleRepository {
     private Rule map(ResultSet row, int rowNumber) throws SQLException {
         BigDecimal upper = row.getBigDecimal("upper_bound");
         return new Rule(row.getObject("tariff_rule_id", UUID.class), row.getLong("version"),
-                row.getString("product_type"), row.getString("city_id"), row.getString("currency"),
+                ProductType.valueOf(row.getString("product_type")), row.getString("city_id"), row.getString("currency"),
                 row.getBigDecimal("lower_bound").toPlainString(), upper == null ? null : upper.toPlainString(),
                 formatRate(row.getBigDecimal("markup_rate")));
     }

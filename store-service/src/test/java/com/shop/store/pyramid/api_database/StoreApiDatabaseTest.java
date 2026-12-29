@@ -26,6 +26,7 @@ import com.shop.store.service.SubmissionService;
 import com.shop.store.service.SubmissionTransactionService;
 import com.shop.store.codec.ShopCodec;
 import com.shop.store.model.OutboxWork;
+import com.shop.store.model.ProductType;
 import com.shop.store.repository.SubmissionRepository;
 import com.shop.store.entity.IncomingDiagnosticId;
 import com.shop.store.exception.ShopException;
@@ -90,6 +91,7 @@ class StoreApiDatabaseTest {
     @Autowired private Clock clock;
     private MockMvc mvc;
     private final String storeId = "S-1";
+    private final String productId = UUID.randomUUID().toString();
     private UUID cartId;
     private UUID stockId;
     /**
@@ -104,8 +106,8 @@ class StoreApiDatabaseTest {
             receipts.saveAndFlush(ReceiptEntity.builder().storeId(storeId).deliveryId("D-1").deliverySequence(1)
                     .fingerprint("a".repeat(64)).receivedAt(clock.instant()).postedAt(clock.instant())
                     .appliedAt(clock.instant()).payload("{}").build());
-            stocks.saveAndFlush(InventoryEntity.builder().stockItemId(stockId).storeId(storeId).productId("P-1")
-                    .productType("NON_FOOD").shortName("Мыло").description("Описание").unitPrice(new BigDecimal("120.00"))
+            stocks.saveAndFlush(InventoryEntity.builder().stockItemId(stockId).storeId(storeId).productId(productId)
+                    .productType(ProductType.NON_FOOD).shortName("Мыло").description("Описание").unitPrice(new BigDecimal("120.00"))
                     .currency("RUB").availableQuantity(10).lastDeliverySequence(1).build());
         });
     }
@@ -152,7 +154,7 @@ class StoreApiDatabaseTest {
         Cart cart = read(mvc.perform(get(cartPath())).andExpect(status().isOk()).andReturn(), Cart.class);
         assertThat(cart.storeId()).isEqualTo(storeId); assertThat(cart.cartId()).isEqualTo(cartId);
         assertThat(cart.version()).isZero(); assertThat(cart.state()).isEqualTo("OPEN");
-        assertThat(cart.items()).containsExactly(new CartLine(stockId,"P-1","Мыло",2,"120.00","240.00"));
+        assertThat(cart.items()).containsExactly(new CartLine(stockId,productId,"Мыло",2,"120.00","240.00"));
         assertThat(cart.totalAmount()).isEqualTo("240.00"); assertThat(cart.currency()).isEqualTo("RUB"); assertThat(cart.submissionId()).isNull();
     }
 
@@ -244,7 +246,7 @@ class StoreApiDatabaseTest {
         insertCart(); insertLine(2);
         writeDb(() -> items.findById(new CartItemId(cartId, stockId)).orElseThrow().setQuantity(3)); writeDb(() -> carts.findById(cartId).orElseThrow().setVersion(1));
         Cart cart = read(mvc.perform(get(cartPath())).andExpect(status().isOk()).andReturn(),Cart.class);
-        assertThat(cart.version()).isEqualTo(1); assertThat(cart.items()).containsExactly(new CartLine(stockId,"P-1","Мыло",3,"120.00","360.00"));
+        assertThat(cart.version()).isEqualTo(1); assertThat(cart.items()).containsExactly(new CartLine(stockId,productId,"Мыло",3,"120.00","360.00"));
         assertThat(cart.totalAmount()).isEqualTo("360.00");
     }
 
@@ -267,7 +269,7 @@ class StoreApiDatabaseTest {
     void readsPreparedCatalog() throws Exception {
         Catalog catalog = read(mvc.perform(get("/stores/"+storeId+"/catalog")).andExpect(status().isOk()).andReturn(),Catalog.class);
         assertThat(catalog.storeId()).isEqualTo(storeId);
-        assertThat(catalog.items()).containsExactly(new Stock(stockId,"P-1","NON_FOOD","Мыло","Описание","120.00","RUB",10));
+        assertThat(catalog.items()).containsExactly(new Stock(stockId,productId,ProductType.NON_FOOD,"Мыло","Описание","120.00","RUB",10));
     }
 
     /**
@@ -410,16 +412,21 @@ class StoreApiDatabaseTest {
     /** STORE-JPA-011. Принимает новый продукт: persist/flush сохраняют приход до остатка и движения с внешними ключами. */
     @Test
     void createsInventoryForNewProduct() {
-        GoodsEvent input = delivery("D-new", 2, "50.00", "60.00", 4);
-        String raw = codec.json(input).replace("P-1", "P-new");
-        goods.receive("goods-" + storeId, 0, 9, storeId, raw);
+        String newProductId = "b1000000-0000-4000-8000-000000000002";
+        PostedLine line = new PostedLine("L-1", newProductId.toUpperCase(java.util.Locale.ROOT),
+                ProductType.DRINKS_AND_ALCOHOL, "Сок", "Яблочный", 4,
+                "50.00", "RUB", "0.20", UUID.randomUUID(), 1, "60.00");
+        PostedPayload payload = new PostedPayload("D-new", 2, clock.instant(), clock.instant(), List.of(line));
+        GoodsEvent input = new GoodsEvent(UUID.randomUUID(), "GoodsPosted", 1, payload.postedAt(), storeId, payload);
+        goods.receive("goods-" + storeId, 0, 9, storeId, codec.json(input));
         var inventory = readDb(() -> stocks.findByStoreIdOrderByProductId(storeId,
                 org.springframework.data.domain.PageRequest.of(0, 1001)).stream()
-                .filter(entity -> entity.getProductId().equals("P-new"))
+                .filter(entity -> entity.getProductId().equals(newProductId))
                 .map(entity -> new Stock(entity.getStockItemId(), entity.getProductId(), entity.getProductType(),
                         entity.getShortName(), entity.getDescription(), entity.getUnitPrice().toPlainString(),
                         entity.getCurrency(), entity.getAvailableQuantity())).toList());
         assertThat(inventory).hasSize(1);
+        assertThat(inventory.getFirst().productType()).isEqualTo(ProductType.DRINKS_AND_ALCOHOL);
         assertThat(inventory.getFirst().availableQuantity()).isEqualTo(4);
         assertThat(inventory.getFirst().unitPrice()).isEqualTo("60.00");
         assertThat(stockQuantity()).isEqualTo(10);
@@ -618,8 +625,8 @@ class StoreApiDatabaseTest {
         UUID acceptedId = UUID.randomUUID();
         UUID eventId = UUID.randomUUID();
         writeDb(() -> {
-            stocks.saveAndFlush(InventoryEntity.builder().stockItemId(otherStock).storeId(storeId).productId("P-2")
-                    .productType("NON_FOOD").shortName("Другой товар").description("").unitPrice(new BigDecimal("120.00"))
+            stocks.saveAndFlush(InventoryEntity.builder().stockItemId(otherStock).storeId(storeId).productId(UUID.randomUUID().toString())
+                    .productType(ProductType.NON_FOOD).shortName("Другой товар").description("").unitPrice(new BigDecimal("120.00"))
                     .currency("RUB").availableQuantity(10).lastDeliverySequence(1).build());
             carts.saveAndFlush(CartEntity.builder().cartId(otherCart).storeId(storeId).state("OPEN").version(0).createdAt(clock.instant()).build());
             items.saveAndFlush(CartItemEntity.builder().cartId(otherCart).stockItemId(otherStock).storeId(storeId).quantity(3).build());
@@ -632,7 +639,7 @@ class StoreApiDatabaseTest {
                 blockingPid.set(((Number) entities.createNativeQuery("select pg_backend_pid()").getSingleResult()).intValue());
                 Timestamp now = Timestamp.from(clock.instant());
                 Cart snapshot = new Cart(storeId, cartId, 1, "SUBMITTED",
-                        List.of(new CartLine(stockId, "P-1", "Мыло", 3, "120.00", "360.00")), "360.00", "RUB", acceptedId);
+                        List.of(new CartLine(stockId, productId, "Мыло", 3, "120.00", "360.00")), "360.00", "RUB", acceptedId);
                 submissionRepository.lockCart(storeId, cartId);
                 submissionRepository.lockStockLines(storeId, cartId);
                 submissionRepository.insertSubmission(acceptedId, storeId, cartId, "race-key",
@@ -683,7 +690,7 @@ class StoreApiDatabaseTest {
      * @return независимое событие с новым eventId
      */
     private GoodsEvent delivery(String deliveryId, long sequence, String purchasePrice, String salePrice, int quantity) {
-        PostedLine line = new PostedLine("L-1", "P-1", "NON_FOOD", "Мыло", "Описание", quantity,
+        PostedLine line = new PostedLine("L-1", productId, ProductType.NON_FOOD, "Мыло", "Описание", quantity,
                 purchasePrice, "RUB", "0.20", UUID.randomUUID(), 1, salePrice);
         PostedPayload payload = new PostedPayload(deliveryId, sequence, clock.instant(), clock.instant(), List.of(line));
         return new GoodsEvent(UUID.randomUUID(), "GoodsPosted", 1, clock.instant(), storeId, payload);

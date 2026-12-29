@@ -3,6 +3,20 @@
   "title": "Educational shop contracts v1",
   "description": "Target wire contracts; availability is tracked in README. Definitions describe structure, not transactional guarantees.",
   "$defs": {
+    "ProductId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+    },
+    "ProductType": {
+      "type": "string",
+      "enum": [
+        "DRY_FOOD",
+        "FROZEN_FOOD",
+        "DRINKS_AND_ALCOHOL",
+        "NON_FOOD"
+      ]
+    },
     "DeliveryLine": {
       "type": "object",
       "additionalProperties": false,
@@ -22,14 +36,10 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
         },
         "productId": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          "$ref": "#/$defs/ProductId"
         },
         "productType": {
-          "enum": [
-            "FOOD",
-            "NON_FOOD"
-          ]
+          "$ref": "#/$defs/ProductType"
         },
         "shortName": {
           "type": "string",
@@ -102,14 +112,10 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
         },
         "productId": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          "$ref": "#/$defs/ProductId"
         },
         "productType": {
-          "enum": [
-            "FOOD",
-            "NON_FOOD"
-          ]
+          "$ref": "#/$defs/ProductType"
         },
         "shortName": {
           "type": "string",
@@ -214,8 +220,7 @@
           "format": "uuid"
         },
         "productId": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          "$ref": "#/$defs/ProductId"
         },
         "shortName": {
           "type": "string",
@@ -407,10 +412,7 @@
       ],
       "properties": {
         "productType": {
-          "enum": [
-            "FOOD",
-            "NON_FOOD"
-          ]
+          "$ref": "#/$defs/ProductType"
         },
         "purchasePrice": {
           "type": "string",
@@ -465,10 +467,7 @@
       ],
       "properties": {
         "productType": {
-          "enum": [
-            "FOOD",
-            "NON_FOOD"
-          ]
+          "$ref": "#/$defs/ProductType"
         },
         "cityId": {
           "type": "string",
@@ -522,10 +521,7 @@
           "maximum": 9007199254740991
         },
         "productType": {
-          "enum": [
-            "FOOD",
-            "NON_FOOD"
-          ]
+          "$ref": "#/$defs/ProductType"
         },
         "cityId": {
           "type": "string",
@@ -591,14 +587,10 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
         },
         "productId": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          "$ref": "#/$defs/ProductId"
         },
         "productType": {
-          "enum": [
-            "FOOD",
-            "NON_FOOD"
-          ]
+          "$ref": "#/$defs/ProductType"
         },
         "shortName": {
           "type": "string",
@@ -864,14 +856,10 @@
           "format": "uuid"
         },
         "productId": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          "$ref": "#/$defs/ProductId"
         },
         "productType": {
-          "enum": [
-            "FOOD",
-            "NON_FOOD"
-          ]
+          "$ref": "#/$defs/ProductType"
         },
         "shortName": {
           "type": "string",
@@ -938,8 +926,7 @@
           "format": "uuid"
         },
         "productId": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          "$ref": "#/$defs/ProductId"
         },
         "shortName": {
           "type": "string",

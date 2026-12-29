@@ -3,6 +3,7 @@ package org.golenev.tests.backend.whitebox
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.qameta.allure.AllureId
 import org.golenev.commondto.ApiError
+import org.golenev.commondto.ProductType
 import org.golenev.commondto.RuleInput
 import org.golenev.commondto.TariffRule
 import org.golenev.db.tables.tariffRules.TariffRuleRow
@@ -123,13 +124,13 @@ class TariffCrudDatabaseApiTest {
         step("Сохраняем тарифное правило ${originalRule.tariffRuleId} версии 1 для непродовольственных товаров города $cityId") {
             TariffRulesDao.insert(originalRule)
         }
-        val replacement = step("Подготавливаем новые условия тарифного правила: продовольственные товары города $cityId, закупочная цена от 5.00 рублей без верхнего предела, наценка 30%") {
+        val replacement = step("Подготавливаем новые условия тарифного правила: бакалея города $cityId, закупочная цена от 5.00 рублей без верхнего предела, наценка 30%") {
             RuleInput(
-                productType = "FOOD", cityId = cityId, currency = "RUB",
+                productType = ProductType.DRY_FOOD, cityId = cityId, currency = "RUB",
                 lowerBound = "5.00", upperBound = null, markupRate = "0.30",
             )
         }
-        val updatedRule = step("Заменяем условия тарифного правила ${originalRule.tariffRuleId} на наценку 30% для продовольственных товаров") {
+        val updatedRule = step("Заменяем условия тарифного правила ${originalRule.tariffRuleId} на наценку 30% для бакалеи") {
             tariffService.updateRule(originalRule.tariffRuleId.toString(), replacement).`as`(TariffRule::class.java)
         }
         val rows = step("Читаем сохранённое состояние тарифного правила в базе данных города $cityId") {
@@ -236,9 +237,9 @@ class TariffCrudDatabaseApiTest {
         step("Проверяем исходное состояние: тарифного правила $ruleId нет в базе данных") {
             before.shouldBeEmpty()
         }
-        val replacement = step("Подготавливаем новые условия тарифного правила: продовольственные товары города $cityId, закупочная цена от 5.00 рублей без верхнего предела, наценка 30%") {
+        val replacement = step("Подготавливаем новые условия тарифного правила: бакалея города $cityId, закупочная цена от 5.00 рублей без верхнего предела, наценка 30%") {
             RuleInput(
-                productType = "FOOD", cityId = cityId, currency = "RUB",
+                productType = ProductType.DRY_FOOD, cityId = cityId, currency = "RUB",
                 lowerBound = "5.00", upperBound = null, markupRate = "0.30",
             )
         }
@@ -387,9 +388,9 @@ class TariffCrudDatabaseApiTest {
         step("Сохраняем тарифное правило ${originalRule.tariffRuleId} версии 1 для непродовольственных товаров города $cityId") {
             TariffRulesDao.insert(originalRule)
         }
-        val replacementRow = step("Подготавливаем новые сохранённые условия тарифного правила ${originalRule.tariffRuleId}: версия 2, продовольственные товары, закупочная цена от 5.00 рублей без верхнего предела и наценка 30%") {
+        val replacementRow = step("Подготавливаем новые сохранённые условия тарифного правила ${originalRule.tariffRuleId}: версия 2, бакалея, закупочная цена от 5.00 рублей без верхнего предела и наценка 30%") {
             originalRule.copy(
-                version = 2L, productType = "FOOD", lowerBound = BigDecimal("5.00"),
+                version = 2L, productType = ProductType.DRY_FOOD, lowerBound = BigDecimal("5.00"),
                 upperBound = null, markupRate = BigDecimal("0.300000"),
             )
         }
@@ -477,7 +478,7 @@ class TariffCrudDatabaseApiTest {
     private fun prepareInputTemplate(): RuleInput {
         return step("Подготавливаем создание тарифного правила для непродовольственных товаров города $cityId: закупочная цена 0.00–500.00 рублей, наценка 20%; запись ещё не создана") {
             RuleInput(
-                productType = "NON_FOOD", cityId = cityId, currency = "RUB",
+                productType = ProductType.NON_FOOD, cityId = cityId, currency = "RUB",
                 lowerBound = "0.00", upperBound = "500.00", markupRate = "0.20",
             )
         }
@@ -491,7 +492,7 @@ class TariffCrudDatabaseApiTest {
         return step("Подготавливаем строку тарифного правила для непродовольственных товаров города $cityId: собственный идентификатор, версия 1, закупочная цена 0.00–500.00 рублей и наценка 20%; запись ещё не сохранена") {
             TariffRuleRow(
                 tariffRuleId = UUID.randomUUID(), version = 1L,
-                productType = "NON_FOOD", cityId = cityId, currency = "RUB",
+                productType = ProductType.NON_FOOD, cityId = cityId, currency = "RUB",
                 lowerBound = BigDecimal("0.00"), upperBound = BigDecimal("500.00"),
                 markupRate = BigDecimal("0.200000"),
             )

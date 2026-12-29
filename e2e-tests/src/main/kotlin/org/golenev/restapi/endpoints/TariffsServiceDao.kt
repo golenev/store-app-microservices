@@ -2,6 +2,7 @@ package org.golenev.restapi.endpoints
 
 import io.qameta.allure.Step
 import io.restassured.response.Response
+import org.golenev.commondto.ProductType
 import org.golenev.commondto.RuleInput
 import org.golenev.config.Environment
 import org.golenev.restapi.config.RequestExecutor
@@ -28,12 +29,12 @@ class TariffsServiceDao : RequestExecutor(Environment.TARIFFS_URL) {
     fun deleteRule(ruleId: String, expectedStatus: Int = 204): Response =
         deleteRequest("/tariffs/rules/$ruleId", baseRequest(), expectedStatus)
 
-    /** Рассчитывает наценку для заданного города и закупочной цены; ожидаемый успех или отказ проверяется централизованно. */
-    @Step("Рассчитываем наценку в городе {city}")
-    fun getQuote(city: String, price: String = "100.00", expectedStatus: Int = 200): Response =
+    /** Запрашивает наценку для типа товара, города и закупочной цены. Возвращает ответ после проверки статуса. */
+    @Step("Рассчитываем наценку для типа {productType} в городе {city}")
+    fun getQuote(city: String, productType: ProductType, price: String = "100.00", expectedStatus: Int = 200): Response =
         getRequest(
             url = "/tariffs/quote",
-            spec = baseRequest().queryParam("productType", "NON_FOOD")
+            spec = baseRequest().queryParam("productType", productType.name)
                 .queryParam("purchasePrice", price)
                 .queryParam("currency", "RUB")
                 .queryParam("cityId", city),

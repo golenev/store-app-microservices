@@ -13,7 +13,7 @@ data class Stock(
     /**
      * Тип товара, используемый при выборе тарифного правила.
      */
-    val productType: String,
+    val productType: ProductType,
     /**
      * Краткое название товара для отображения пользователю.
      */

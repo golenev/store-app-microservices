@@ -1,6 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { purchasePrice } from '../store-service/src/main/resources/static/ui-common.js';
+import { productUuid, purchasePrice } from '../store-service/src/main/resources/static/ui-common.js';
+
+/** Два варианта регистра одного кода при повторной поставке передаются как один UUID. */
+test('код продукта сохраняет все цифры UUID', function validProductUuid() {
+    const uuid = 'c0ffee00-0001-4abc-8def-1234567890ab';
+    assert.equal(productUuid(uuid), uuid);
+    assert.equal(productUuid(uuid.toUpperCase()), uuid);
+});
+
+/** Проверяет, что некорректный код нельзя отправить или автоматически обрезать до допустимого. */
+test('код продукта требует ровно пять групп UUID', function invalidProductUuid() {
+    const uuid = 'c0ffee00-0001-4abc-8def-1234567890ab';
+    for (const value of ['', 'P-1', '1-1-1-1-1', 'P-' + uuid, uuid + '0', ' ' + uuid,
+        uuid + ' ', uuid.replaceAll('-', ''), uuid.replace('a', 'g'), uuid.replace('-', ':')]) {
+        /** Передаёт текущий вариант кода в тот же валидатор, что и форма поставщика. */
+        function parseInvalid() { productUuid(value); }
+        assert.throws(parseInvalid, /UUID/);
+    }
+});
 
 /** Given decimal strings, normalization preserves huge values exactly and pads only the fractional digits. */
 test('money stays a decimal string', function exactMoney() {

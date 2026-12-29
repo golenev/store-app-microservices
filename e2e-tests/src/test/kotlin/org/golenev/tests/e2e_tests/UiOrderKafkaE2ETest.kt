@@ -70,7 +70,7 @@ class UiOrderKafkaE2ETest {
     @AllureId("161")
     @DisplayName("Поставка и заявка на три единицы сохраняют точные деньги и все данные сообщения")
     fun shouldPublishCompleteOrderAfterUiDeliveryAndCheckout() {
-        val productId = "P-${UUID.randomUUID()}"
+        val productId = UUID.randomUUID().toString()
         val shortName = "Кабель USB-C «учебный»"
         step("Заполняем поставку десяти единиц товара $productId по 100 рублей 5 копеек") {
             supplierPage.open()
@@ -117,8 +117,8 @@ class UiOrderKafkaE2ETest {
     @AllureId("162")
     @DisplayName("Заявка из двух товаров сохраняет обе позиции, разные тарифные цены и общую сумму")
     fun shouldPublishEveryLineOfUiOrderWithDifferentTariffs() {
-        val firstProductId = "P-${UUID.randomUUID()}"
-        val secondProductId = "P-${UUID.randomUUID()}"
+        val firstProductId = UUID.randomUUID().toString()
+        val secondProductId = UUID.randomUUID().toString()
         val firstName = "Кабель — тариф 20%"
         val secondName = "Адаптер — тариф 25%"
         step("Заполняем поставку десяти единиц товара $firstProductId по 100 рублей") {

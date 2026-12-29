@@ -5,14 +5,17 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.shop.store.codec.ShopCodec;
 import com.shop.store.codec.ShopInputValidator;
 import com.shop.store.exception.ShopException;
+import com.shop.store.model.ProductType;
 import jakarta.validation.Validation;
 import jakarta.validation.ValidatorFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
 
@@ -23,12 +26,14 @@ class ShopCodecTest {
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules()
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     private final ShopCodec codec = new ShopCodec(mapper, new ShopInputValidator(factory.getValidator()));
+    private static final String PRODUCT_ID = "b1000000-0000-4000-8000-000000000001";
+    private static final String OTHER_PRODUCT_ID = "b1000000-0000-4000-8000-000000000002";
     private static final String LINE = """
-            {"lineId":"L-1","productId":"P-1","productType":"FOOD","shortName":"Товар",
+            {"lineId":"L-1","productId":"%s","productType":"%s","shortName":"Товар",
              "description":"","quantity":2,"purchasePrice":"100.05","currency":"RUB",
              "markupRate":"0.2","tariffRuleId":"12345678-1234-1234-1234-123456789abc",
              "tariffVersion":1,"salePrice":"120.06"}
-            """;
+            """.formatted(PRODUCT_ID, ProductType.NON_FOOD.name());
     private static final String GOODS = """
             {"eventId":"abcdefab-1234-1234-1234-123456789abc","eventType":"GoodsPosted","schemaVersion":1,
              "occurredAt":"2026-10-10T12:00:00Z","storeId":"S-1",
@@ -104,7 +109,48 @@ class ShopCodecTest {
     @Test
     void preservesFingerprintFromPreviousCodec() {
         assertThat(codec.goods(GOODS).fingerprint())
-                .isEqualTo("29e3ef680127c6d851fa8b07eba7f82bd417190895b5833a508510357366dacd");
+                .isEqualTo("f554e4d1b1fa0dcc181dcb2cf145cd29e5e1a7bc7d85bbc0bac7c1cac2900944");
+    }
+
+    /**
+     * Читает GoodsPosted каждой допустимой категории. Варианты регистра UUID должны давать
+     * одну и ту же строку товара, категорию и контрольную сумму поставки.
+     * @param type тип товара для строки события
+     */
+    @ParameterizedTest
+    @EnumSource(ProductType.class)
+    void acceptsProductTypesAndNormalizesProductId(ProductType type) {
+        String raw = GOODS.replace(ProductType.NON_FOOD.name(), type.name());
+        var lower = codec.goods(raw);
+        var upper = codec.goods(raw.replace(PRODUCT_ID, PRODUCT_ID.toUpperCase(Locale.ROOT)));
+
+        var item = upper.event().payload().items().getFirst();
+        assertThat(item.productType()).isEqualTo(type);
+        assertThat(item.productId()).isEqualTo(PRODUCT_ID);
+        assertThat(upper.fingerprint()).isEqualTo(lower.fingerprint());
+    }
+
+    /**
+     * Передаёт старый код товара, сокращённый UUID, неверный символ и пробелы по краям.
+     * Ни одно значение нельзя исправлять перед проверкой формата.
+     * @param productId недопустимый код продукта
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"P-1", "1-1-1-1-1", "g1000000-0000-4000-8000-000000000001",
+            " " + PRODUCT_ID, PRODUCT_ID + " "})
+    void rejectsMalformedProductId(String productId) {
+        assertInvalid(() -> codec.goods(GOODS.replace(PRODUCT_ID, productId)));
+    }
+
+    /**
+     * Подставляет старую категорию, порядковый номер и изменённое имя. Обработчик обязан
+     * отклонить их без приведения к другой категории и без удаления пробелов.
+     * @param value JSON-значение типа товара
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"\"FOOD\"", "0", "\"0\"", "\" NON_FOOD \"", "\"non_food\""})
+    void rejectsNonCanonicalProductType(String value) {
+        assertInvalid(() -> codec.goods(GOODS.replace("\"" + ProductType.NON_FOOD.name() + "\"", value)));
     }
 
     /** Строгий reader отклоняет строковое число; общий mapper приложения сохраняет прежние настройки. */
@@ -127,17 +173,17 @@ class ShopCodecTest {
     @Test
     void enforcesDeliverySizeLimit() {
         String thousand = java.util.stream.IntStream.range(0, 1000)
-                .mapToObj(index -> LINE.replace("L-1", "L-" + index).replace("P-1", "P-" + index))
+                .mapToObj(index -> LINE.replace("L-1", "L-" + index).replace(PRODUCT_ID, new UUID(0, index).toString()))
                 .collect(java.util.stream.Collectors.joining(","));
         assertThat(codec.goods(GOODS.replace(LINE, thousand)).event().payload().items()).hasSize(1000);
         assertInvalid(() -> codec.goods(GOODS.replace(LINE, thousand + ","
-                + LINE.replace("L-1", "L-1000").replace("P-1", "P-1000"))));
+                + LINE.replace("L-1", "L-1000").replace(PRODUCT_ID, new UUID(0, 1000).toString()))));
     }
 
     /** Переставляет две разные строки и меняет запись наценки; нормализованные события и суммы совпадают. */
     @Test
     void fingerprintIgnoresLineOrderAndMarkupScale() {
-        String second = LINE.replace("L-1", "L-2").replace("P-1", "P-2");
+        String second = LINE.replace("L-1", "L-2").replace(PRODUCT_ID, OTHER_PRODUCT_ID);
         String firstOrder = GOODS.replace(LINE, LINE + "," + second);
         String reverseOrder = GOODS.replace(LINE, second + "," + LINE).replace("\"0.2\"", "\"0.200000\"");
         var first = codec.goods(firstOrder);
@@ -217,8 +263,10 @@ class ShopCodecTest {
     /** Две строки с одинаковым lineId или productId отклоняются независимо от других полей. */
     @Test
     void rejectsDuplicateLinesAndProducts() {
-        assertInvalid(() -> codec.goods(GOODS.replace(LINE, LINE + "," + LINE.replace("P-1", "P-2"))));
+        assertInvalid(() -> codec.goods(GOODS.replace(LINE, LINE + "," + LINE.replace(PRODUCT_ID, OTHER_PRODUCT_ID))));
         assertInvalid(() -> codec.goods(GOODS.replace(LINE, LINE + "," + LINE.replace("L-1", "L-2"))));
+        String sameProduct = LINE.replace("L-1", "L-2").replace(PRODUCT_ID, PRODUCT_ID.toUpperCase(Locale.ROOT));
+        assertInvalid(() -> codec.goods(GOODS.replace(LINE, LINE + "," + sameProduct)));
     }
 
     /** Нулевая, дробная и числовая цена, неверная наценка и неправильный результат расчёта отклоняются. */
@@ -248,8 +296,9 @@ class ShopCodecTest {
     @Test
     void validatesPostedLineConstraints() {
         assertInvalid(() -> codec.goods(GOODS.replace("L-1", "-invalid")));
-        assertInvalid(() -> codec.goods(GOODS.replace("P-1", "x".repeat(65))));
-        assertInvalid(() -> codec.goods(GOODS.replace("FOOD", "UNKNOWN")));
+        assertInvalid(() -> codec.goods(GOODS.replace(PRODUCT_ID, "x".repeat(65))));
+        assertInvalid(() -> codec.goods(GOODS.replace("\"" + PRODUCT_ID + "\"", "123")));
+        assertInvalid(() -> codec.goods(GOODS.replace(ProductType.NON_FOOD.name(), "UNKNOWN")));
         assertInvalid(() -> codec.goods(GOODS.replace("RUB", "USD")));
         assertInvalid(() -> codec.goods(GOODS.replace("\"tariffVersion\":1", "\"tariffVersion\":0")));
         assertInvalid(() -> codec.goods(GOODS.replace("\"tariffVersion\":1", "\"tariffVersion\":9007199254740992")));

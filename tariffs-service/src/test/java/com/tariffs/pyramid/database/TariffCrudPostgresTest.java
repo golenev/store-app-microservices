@@ -20,6 +20,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.*;
 import javax.sql.DataSource;
 import java.util.*;
+import static com.tariffs.model.ProductType.DRY_FOOD;
+import static com.tariffs.model.ProductType.NON_FOOD;
 import static org.assertj.core.api.Assertions.*;
 
 /**
@@ -120,7 +122,7 @@ class TariffCrudPostgresTest {
     }
 
     /**
-     * TAR-CRUD-003-DB. Заменяет правило версии 1: {@code FOOD}, нижняя граница 5.00, верхнего предела нет,
+     * TAR-CRUD-003-DB. Заменяет правило версии 1: {@code DRY_FOOD}, нижняя граница 5.00, верхнего предела нет,
      * наценка 0.30. После сохранения транзакции проверяет прежний UUID, версию 2 и все новые поля повторным
      * чтением. Выполняются блокировка и UPDATE в PostgreSQL.
      */
@@ -203,20 +205,20 @@ class TariffCrudPostgresTest {
      *
      * @return допустимые исходные условия правила
      */
-    private RuleRequest input() { return new RuleRequest("NON_FOOD", "PYRAMID", "RUB", "0.00", "500.00", "0.20"); }
+    private RuleRequest input() { return new RuleRequest(NON_FOOD, "PYRAMID", "RUB", "0.00", "500.00", "0.20"); }
     /**
      * Возвращает полный набор новых условий для замены. Значение {@code null} верхней границы означает
      * отсутствие предела цены.
      *
      * @return новые условия полной замены правила
      */
-    private RuleRequest replacement() { return new RuleRequest("FOOD", "PYRAMID", "RUB", "5.00", null, "0.30"); }
+    private RuleRequest replacement() { return new RuleRequest(DRY_FOOD, "PYRAMID", "RUB", "5.00", null, "0.30"); }
     /**
      * Возвращает равные границы цены для проверки отказа до записи в БД.
      *
      * @return неверные условия с равными границами цены
      */
-    private RuleRequest invalid() { return new RuleRequest("NON_FOOD", "PYRAMID", "RUB", "100.00", "100.00", "0.20"); }
+    private RuleRequest invalid() { return new RuleRequest(NON_FOOD, "PYRAMID", "RUB", "100.00", "100.00", "0.20"); }
     /**
      * Считает только правила города текущего теста. Начальные правила {@code MOSCOW} и {@code SPB} в результат
      * не входят.

@@ -1,5 +1,6 @@
 package com.shop.warehouse.pyramid.http;
 
+import com.shop.warehouse.model.ProductType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shop.warehouse.client.TariffClient;
 import com.shop.warehouse.codec.DeliveryCodec;
@@ -31,8 +32,8 @@ class DeliveryPricingHttpTest {
     @Test
     @DisplayName("WAREHOUSE запрашивает тариф каждой позиции даже при одинаковых условиях")
     void requestsQuoteForEachLine() throws IOException {
-        var first = new Line("L-1", "P-1", "NON_FOOD", "Мыло", "Жидкое", 10, "100.00", "RUB", null, null, null, null);
-        var second = new Line("L-2", "P-2", "NON_FOOD", "Мыло", "Твёрдое", 10, "100.00", "RUB", null, null, null, null);
+        var first = new Line("L-1", UUID.randomUUID().toString(), ProductType.NON_FOOD, "Мыло", "Жидкое", 10, "100.00", "RUB", null, null, null, null);
+        var second = new Line("L-2", UUID.randomUUID().toString(), ProductType.NON_FOOD, "Мыло", "Твёрдое", 10, "100.00", "RUB", null, null, null, null);
         var work = new PricingWork("S-1", "D-1", "MOSCOW", UUID.randomUUID(), 1, List.of(first, second));
         var deliveries = mock(DeliveryService.class);
         when(deliveries.claimPricing()).thenReturn(Optional.of(work));

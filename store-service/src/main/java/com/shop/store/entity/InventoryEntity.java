@@ -1,5 +1,6 @@
 package com.shop.store.entity;
 
+import com.shop.store.model.ProductType;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
@@ -36,9 +37,10 @@ public class InventoryEntity {
     @Column(name = "product_id", nullable = false, length = 64)
     private String productId;
 
-    /** Тип товара FOOD или NON_FOOD. */
-    @Column(name = "product_type", nullable = false, length = 8)
-    private String productType;
+    /** Категория товара хранится по имени из контракта поставки. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "product_type", nullable = false, length = 32)
+    private ProductType productType;
 
     /** Актуальное название товара. */
     @Column(name = "short_name", nullable = false, length = 255)
