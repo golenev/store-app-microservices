@@ -26,7 +26,7 @@ import java.time.*;
 @Configuration
 @EnableWebMvc
 @EnableTransactionManagement
-@Import({TariffRuleController.class, TariffErrorHandler.class, TariffRuleRepository.class})
+@Import({TariffRuleController.class, TariffErrorHandler.class, TariffRuleRepository.class, TariffQuoteService.class})
 class TariffApiDatabaseConfig {
     /**
      * Подключает отдельный PostgreSQL в контейнере Testcontainers и применяет миграции сервиса. Базы Docker
@@ -84,12 +84,4 @@ class TariffApiDatabaseConfig {
      * @return сервис правил с подключёнными зависимостями
      */
     @Bean TariffRuleService rules(TariffRuleRepository repository, ValidatorFactory validation) { return new TariffRuleService(repository, validation.getValidator()); }
-    /**
-     * Подставляет Mockito-объект расчёта наценки для сборки контроллера. Эти тесты проверяют управление
-     * правилами; расчёт и Redis не вызываются.
-     *
-     * @return подставной сервис расчётов для неиспользуемых методов контроллера
-     */
-    @Bean TariffQuoteService quotes() { return org.mockito.Mockito.mock(TariffQuoteService.class); }
-
 }

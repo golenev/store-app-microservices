@@ -17,12 +17,6 @@ spring:
     enabled: true
     baseline-on-migrate: false
     clean-disabled: true
-  data:
-    redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
-      timeout: 500ms
-      connect-timeout: 500ms
 server:
   port: ${SERVER_PORT:6790}
 management:

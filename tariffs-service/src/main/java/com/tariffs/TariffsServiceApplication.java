@@ -2,11 +2,9 @@ package com.tariffs;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.scheduling.annotation.EnableScheduling;
 
 /** Точка запуска сервиса: подключает компоненты приложения и его HTTP API. */
 @SpringBootApplication
-@EnableScheduling
 public class TariffsServiceApplication {
     /**
      * Запускает Spring Boot с аргументами командной строки. Spring находит и подключает компоненты в корневом

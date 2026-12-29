@@ -1,10 +1,16 @@
 # Учебный набор уровней тестирования
 
+## Расчёт наценки на каждую строку
+
+`DeliveryPricingHttpTest.requestsQuoteForEachLine` запускает обработку двух строк с одинаковыми условиями. Настоящий HTTP-клиент WAREHOUSE обращается к локальному серверу, который меняет ставку между запросами. Тест проверяет число запросов, цены и версии правил до передачи на сохранение. База WAREHOUSE в этой проверке не участвует.
+
+`TariffApiDatabaseTest.quotesCurrentRuleOnEveryRequest` выполняет одинаковые GET через MockMvc до и после прямых изменений в PostgreSQL. Проверяет заголовок `Cache-Control: no-store`, версию, ставку и ошибку после удаления правила.
+
 ## Справочник магазинов
 
 Магазины создаёт только Flyway. STORE проверяет выбор двух магазинов независимо от наполнения каталога и запрет удаления пустого магазина. WAREHOUSE проверяет неизменность привязки к городу при работающем счётчике поставок. В браузере `HtmlE2ETest.sharesStoreSelectionWithSupplier` проверяет список на обеих страницах и сохранение выбора в одной вкладке.
 
-Java-набор содержит 205 проверок, включая 88 в STORE и 13 в WAREHOUSE. Из них 12 проверок JPA в STORE и проверка справочника в WAREHOUSE обращаются непосредственно к базе и сервисам. Показатели ниже относятся к этапам разработки.
+В наборе 206 проверок на Java. Из них 61 в контрактном модуле, 88 в STORE, 43 в TARIFFS и 14 в WAREHOUSE. В STORE 12 сценариев проверяют JPA напрямую. В WAREHOUSE одна проверка обращается к справочнику через SQL. Показатели ниже относятся к этапам разработки.
 
 ## Перевод STORE на JPA
 
@@ -71,7 +77,7 @@ UUID создаётся независимо для каждого сценар�
 
 В PostgreSQL-наборе Spring создаёт только datasource, JdbcTemplate, репозиторий, Validator и транзакционный сервис. Тест не оборачивается общей откатываемой транзакцией: последующий get проверяет результат уже завершённого вызова. Девять сценариев подтверждают перечисленные результаты; они не доказывают конкурентную безопасность или восстановление после рестарта.
 
-API-набор использует структуру golenev-xlsx-report-system/e2e-test: BaseSpecification, RequestExecutor<T>, ResponseValidator и TariffCrudServiceDao в org.golenev.restapi.crud. ResponseValidator перенесён непосредственно из референса; RequestExecutor дополнен PUT по образцу остальных методов. DAO принимает RuleInput и возвращает Response Rest Assured; тест разбирает TariffRule и ApiError через .as(...), список — через отдельный TariffRulesResponse. Проверки Kotest и шаги Allure явно находятся в сценариях. Общая подготовка — createRuleTemplate. Map, JsonNode, PyramidResponse и строковый диспетчер HTTP-методов удалены. Существующие DTO, старые DAO и защищённая обвязка не изменены. Подготовка и очистка данных выполняются только через HTTP, без SQL и сброса общего кеша.
+API-набор использует структуру golenev-xlsx-report-system/e2e-test: BaseSpecification, RequestExecutor<T>, ResponseValidator и TariffCrudServiceDao в org.golenev.restapi.crud. ResponseValidator перенесён непосредственно из референса; RequestExecutor дополнен PUT по образцу остальных методов. DAO принимает RuleInput и возвращает Response Rest Assured; тест разбирает TariffRule и ApiError через .as(...), список — через отдельный TariffRulesResponse. Проверки Kotest и шаги Allure явно находятся в сценариях. Общая подготовка — createRuleTemplate. Map, JsonNode, PyramidResponse и строковый диспетчер HTTP-методов удалены. Существующие DTO, старые DAO и защищённая обвязка не изменены. Подготовка и очистка данных выполняются только через HTTP, без прямого SQL.
 
 ## Граница WireMock
 
@@ -176,7 +182,7 @@ docker compose up -d --build --wait
 
 Новый класс [TariffCrudDatabaseApiTest](../e2e-tests/src/test/kotlin/org/golenev/tests/backend/whitebox/TariffCrudDatabaseApiTest.kt) расположен рядом в `backend.whitebox`. Он обращается к развёрнутой TARIFFS через тот же сервисный DAO и непосредственно к её PostgreSQL через Exposed: `DbFactory`, `dbTariffsExec`, отдельные `TariffRulesTable`, `TariffRuleRow`, `TariffRulesDao`. Каждый DAO-вызов выполняется в отдельной транзакции; запись фиксируется до запроса, проверка читает результат после завершения HTTP-операции. Бизнес-проверки находятся в тестах.
 
-Оба набора проверяют работающее приложение. Доступ к БД меняет способ подготовки и независимой проверки, а не добавляет новую ступень пирамиды. Первые девять whitebox-сценариев повторяют прежние CRUD-сценарии; ещё три добавлены по запросу для обратного пути и списка. Область этого дополнения — `/tariffs/rules` и `/tariffs/rules/{id}`: GET, POST, PUT, DELETE. Котировки, сброс кеша и Kafka сюда не входят.
+Оба набора проверяют работающее приложение. Доступ к БД меняет способ подготовки и независимой проверки, а не добавляет новую ступень пирамиды. Первые девять whitebox-сценариев повторяют прежние CRUD-сценарии; ещё три добавлены по запросу для обратного пути и списка. Область этого дополнения — `/tariffs/rules` и `/tariffs/rules/{id}`: GET, POST, PUT, DELETE. Запросы наценки и Kafka сюда не входят.
 
 | ID | Подготовка, действие, независимый результат | Метод |
 | --- | --- | --- |
@@ -225,10 +231,10 @@ HTTP-адрес задаётся `PYRAMID_TARIFFS_URL` либо `E2E_TARIFFS_URL
 | Сервис | Новый API-класс | Сценариев | Область |
 | --- | --- | --- | --- |
 | STORE | [StoreApiDatabaseTest](../store-service/src/test/java/com/shop/store/pyramid/api_database/StoreApiDatabaseTest.java) | 15 API и 12 JPA | Список магазинов, каталог, корзина, оформление, идемпотентность, хранение и конкуренция |
-| TARIFFS | [TariffApiDatabaseTest](../tariffs-service/src/test/java/com/tariffs/pyramid/api_database/TariffApiDatabaseTest.java) | 12 | Девять прежних CRUD-сценариев через MVC с независимым SQL; прямые UPDATE/DELETE→GET и GET списка |
+| TARIFFS | [TariffApiDatabaseTest](../tariffs-service/src/test/java/com/tariffs/pyramid/api_database/TariffApiDatabaseTest.java) | 13 | Девять CRUD-сценариев через MVC, прямые UPDATE/DELETE с последующим GET, чтение списка и повторный запрос наценки |
 | WAREHOUSE | [WarehouseApiDatabaseTest](../warehouse-service/src/test/java/com/shop/warehouse/pyramid/api_database/WarehouseApiDatabaseTest.java) | 9 API и 1 проверка БД | Чтение поставки, повтор расчёта, чужие записи, конфликт POSTED, срок захвата и неизменность городов |
 
-WAREHOUSE не предоставляет PUT/DELETE поставок: обратный путь здесь подготавливается SQL и наблюдается GET. `/technical/deliveries` публикует в Kafka; по сохранённому исключению новые проверки этой ручки не создаются. Kafka, фоновые обработчики и соседние сервисы не запускаются. Неиспользуемая зависимость KafkaTemplate конструктора WAREHOUSE и неиспользуемый сервис котировок TARIFFS заменены Mockito; бизнес-операции тестируемых ручек и SQL остаются настоящими. Присутствие такой зависимости не означает проверку Kafka или Redis.
+WAREHOUSE не предоставляет PUT/DELETE поставок: обратный путь здесь подготавливается SQL и наблюдается GET. `/technical/deliveries` публикует в Kafka; по сохранённому исключению новые проверки этой ручки не создаются. Kafka, фоновые обработчики и соседние сервисы не запускаются. Для WAREHOUSE неиспользуемый KafkaTemplate заменён объектом Mockito. TARIFFS использует настоящий сервис расчёта и PostgreSQL.
 
 ### ID новых сервисных проверок
 
@@ -262,6 +268,7 @@ WAREHOUSE не предоставляет PUT/DELETE поставок: обра�
 | TAR-CRUD-010-API-DB | прямые изменения SQL становятся видимыми через GET | readsDirectUpdate |
 | TAR-CRUD-011-API-DB | прямое удаление SQL становится видимым через GET | readsDirectDelete |
 | TAR-CRUD-012-API-DB | список содержит все поля подготовленного правила | listsPreparedRule |
+| TARIFF-QUOTE-001 | Ставка и версия меняются сразу после изменения правила в БД, удаление даёт 404 | quotesCurrentRuleOnEveryRequest |
 | WH-API-DB-001 | подготовленная поставка читается со всеми исходными полями | readsPreparedDelivery |
 | WH-API-DB-002 | повтор расчёта фиксирует немедленную попытку в базе данных | schedulesRetry |
 | WH-API-DB-003 | чтение отсутствующей поставки не создаёт запись | rejectsMissingRead |

@@ -50,16 +50,6 @@ services:
       timeout: 10s
       retries: 20
       start_period: 30s
-  redis:
-    image: redis:7-alpine
-    ports: ['${REDIS_PORT:-6379}:6379']
-    command: [redis-server, --appendonly, 'yes']
-    volumes: [redis-data:/data]
-    healthcheck:
-      test: [CMD, redis-cli, ping]
-      interval: 5s
-      timeout: 5s
-      retries: 20
   kafdrop:
     image: obsidiandynamics/kafdrop:4.0.2
     ports: ['${KAFDROP_PORT:-9000}:9000']
@@ -93,11 +83,8 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/tariffs_db
       DB_USER: tariffs_app
       DB_PASSWORD: tariffs_local
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
     depends_on:
       postgres: {condition: service_healthy}
-      redis: {condition: service_started}
   warehouse-service:
     <<: *app
     build: {context: ., args: {SERVICE_MODULE: warehouse-service}}
@@ -117,4 +104,3 @@ services:
 volumes:
   postgres-data:
   kafka-data:
-  redis-data:

@@ -13,7 +13,7 @@ class TariffsServiceDao : RequestExecutor(Environment.TARIFFS_URL) {
     fun createRule(body: RuleInput, expectedStatus: Int = 201): Response =
         postRequest("/tariffs/rules", baseRequest().body(body), expectedStatus)
 
-    /** Изменяет существующее правило; сброс кеша является отдельным действием сценария. */
+    /** Изменяет правило. Следующий запрос наценки учитывает новые условия. */
     @Step("Изменяем тарифное правило {ruleId}")
     fun updateRule(ruleId: String, body: RuleInput, expectedStatus: Int = 200): Response =
         putRequest("/tariffs/rules/$ruleId", baseRequest().body(body), expectedStatus)
@@ -27,11 +27,6 @@ class TariffsServiceDao : RequestExecutor(Environment.TARIFFS_URL) {
     @Step("Удаляем тарифное правило {ruleId}")
     fun deleteRule(ruleId: String, expectedStatus: Int = 204): Response =
         deleteRequest("/tariffs/rules/$ruleId", baseRequest(), expectedStatus)
-
-    /** Сбрасывает общий кеш тарифов; остальные данные Redis не затрагиваются. */
-    @Step("Сбрасываем тарифный кеш")
-    fun resetCache(expectedStatus: Int = 200): Response =
-        postRequest("/tariffs/cache/reset", baseRequest(), expectedStatus)
 
     /** Рассчитывает наценку для заданного города и закупочной цены; ожидаемый успех или отказ проверяется централизованно. */
     @Step("Рассчитываем наценку в городе {city}")

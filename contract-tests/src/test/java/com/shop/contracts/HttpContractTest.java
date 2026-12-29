@@ -200,18 +200,6 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("TariffRulesResponse").validate(example));
     }
 
-    /** Подтверждение сброса тарифного кеша содержит его имя и время сброса. Проверяем формат подтверждения. */
-    @Test
-    void acceptsCacheResetExample() throws Exception {
-        JsonNode example = JSON.readTree("""
-                {
-                  "cache": "tariff-quotes",
-                  "resetAt": "2026-10-03T21:00:00Z"
-                }
-                """);
-        assertEquals(Set.of(), schema("CacheResetResponse").validate(example));
-    }
-
     /** Для поставки, ожидающей расчёта цен, указаны товары, число попыток и время следующей попытки. Проверяем формат ответа WAITING_PRICING. */
     @Test
     void acceptsDeliveryWaitingExample() throws Exception {

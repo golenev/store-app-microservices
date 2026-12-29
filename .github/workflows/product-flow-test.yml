@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and start all services
         run: docker compose up -d --build --wait --wait-timeout 180
-      - name: Verify tariff quote cache and CRUD
+      - name: Verify tariff quotes after rule changes
         shell: bash
         run: |
           rule='{"productType":"NON_FOOD","cityId":"CI_TARIFF","currency":"RUB","lowerBound":"0.00","upperBound":null,"markupRate":"0.20"}'
@@ -84,10 +84,9 @@ jobs:
           curl --fail --silent "$quote" | jq -e '.markupRate == "0.20" and .tariffVersion == 1'
           updated='{"productType":"NON_FOOD","cityId":"CI_TARIFF","currency":"RUB","lowerBound":"0.00","upperBound":null,"markupRate":"0.30"}'
           curl --fail --silent -X PUT -H 'Content-Type: application/json' -d "$updated" "http://localhost:6790/tariffs/rules/$id" | jq -e '.version == 2'
-          curl --fail --silent "$quote" | jq -e '.markupRate == "0.20" and .tariffVersion == 1'
-          curl --fail --silent -X POST http://localhost:6790/tariffs/cache/reset | jq -e '.cache == "tariff-quotes"'
           curl --fail --silent "$quote" | jq -e '.markupRate == "0.30" and .tariffVersion == 2'
           curl --fail --silent -X DELETE "http://localhost:6790/tariffs/rules/$id"
+          test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$quote")" = 404
       - name: Verify warehouse delivery and GoodsPosted outbox
         shell: bash
         run: |

@@ -32,10 +32,6 @@
     "definition": "TariffRulesResponse"
   },
   {
-    "path": "examples/http/cache-reset.json",
-    "definition": "CacheResetResponse"
-  },
-  {
     "path": "examples/http/delivery-waiting.json",
     "definition": "DeliveryResponse"
   },
