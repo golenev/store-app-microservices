@@ -19,7 +19,7 @@ jobs:
       - name: Check backend layers
         run: python3 scripts/check-backend-layers.py
       - name: Run reactor unit and integration tests
-        run: mvn -B -ntp test
+        run: mvn -B -ntp -Dapi.version=1.44 test
       - uses: actions/upload-artifact@v4
         if: always()
         with:

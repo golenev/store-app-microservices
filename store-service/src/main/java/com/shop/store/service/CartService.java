@@ -6,6 +6,7 @@ import com.shop.store.dto.CartLine;
 import com.shop.store.dto.Catalog;
 import com.shop.store.dto.PutItem;
 import com.shop.store.dto.Stock;
+import com.shop.store.dto.StoreOption;
 import com.shop.store.exception.ShopException;
 import com.shop.store.repository.CartRepository;
 import com.shop.store.model.CartHeader;
@@ -37,6 +38,16 @@ public class CartService {
      * @param codec проверка входного JSON магазина и преобразование его моделей
      */
     public CartService(CartRepository repository,InventoryRepository inventory,Clock clock,ShopCodec codec) { this.repository=repository; this.inventory=inventory; this.clock=clock; this.codec=codec; }
+
+    /**
+     * Читает справочник для выбора магазина без создания корзины.
+     * @return варианты для каталога и формы поставщика в порядке идентификаторов
+     */
+    @Transactional(readOnly = true)
+    public List<StoreOption> storeOptions() {
+        return inventory.storeOptions();
+    }
+
     /**
      * Возвращает каталог указанного магазина, включая товары с нулевым остатком. Читает данные в транзакции
      * без записей.

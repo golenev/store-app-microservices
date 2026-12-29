@@ -1,4 +1,4 @@
-import { api, element, readState, writeState, selectedStore } from './ui-common.js';
+import { api, element, readState, writeState, loadStorePicker } from './ui-common.js';
 
 const picker = document.querySelector('#store-id');
 const message = document.querySelector('#message');
@@ -189,10 +189,11 @@ async function onNewCart() {
     finally { busy = false; controls(); }
 }
 
-/** Binds delegated actions once and fails closed if session persistence is unavailable. */
+/** Загружает магазины до открытия корзины. При ошибке оставляет действия заблокированными. */
 async function start() {
     try {
-        picker.value = selectedStore(); picker.addEventListener('change', openStore);
+        await loadStorePicker(picker);
+        picker.addEventListener('change', openStore);
         products.addEventListener('submit', onProduct); cartItems.addEventListener('click', onRemove);
         submit.addEventListener('click', onSubmit); retry.addEventListener('click', onRetry);
         fresh.addEventListener('click', onNewCart); refresh.addEventListener('click', onRefresh);

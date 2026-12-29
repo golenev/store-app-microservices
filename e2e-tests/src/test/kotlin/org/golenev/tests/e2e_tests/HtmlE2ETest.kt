@@ -373,6 +373,25 @@ class HtmlE2ETest {
         }
     }
 
+    /**
+     * В новой вкладке каталог открывается на Москве. После выбора Петербурга форма поставщика
+     * должна загрузить тот же список из STORE и восстановить выбор без отправки поставки.
+     */
+    @Test @AllureId("163") @DisplayName("Каталог и поставщик загружают оба магазина и сохраняют выбор вкладки")
+    fun sharesStoreSelectionWithSupplier() {
+        navigationPage.open("/index.html")
+        val requests = interceptPageRequests(getSelenideProxy()) {
+            catalogPage.open()
+            navigationPage.checkStores("S-1")
+            catalogPage.selectStore("S-2")
+            supplierPage.open()
+            navigationPage.checkStores("S-2")
+        }
+        step("Проверяем, что каждая страница запросила настройки STORE один раз") {
+            requests.count { it.first == "/ui/config" }.shouldBe(2)
+        }
+    }
+
     /** Сохранённые страницы обращаются к scoped API без авторизации. Запросы наблюдает встроенный прокси Selenide. */
     @Test @AllureId("159") @DisplayName("Сохранённые HTML-страницы используют новые API без авторизации")
     fun preservedPages() {

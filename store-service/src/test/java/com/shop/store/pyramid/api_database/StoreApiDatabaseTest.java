@@ -5,11 +5,15 @@ import com.shop.store.dto.CartLine;
 import com.shop.store.dto.Catalog;
 import com.shop.store.dto.PutItem;
 import com.shop.store.dto.Stock;
+import com.shop.store.dto.StoreOption;
+import com.shop.store.dto.UiSettings;
 import com.shop.store.dto.Submission;
 import com.shop.store.dto.SubmitInput;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.beans.factory.annotation.Autowired;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -62,6 +66,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * и базы Docker Compose не используются.
  */
 @Tag("api-database")
+@Execution(ExecutionMode.SAME_THREAD)
 @Testcontainers
 @WebAppConfiguration
 @SpringJUnitConfig(StoreApiDatabaseConfig.class)
@@ -84,18 +89,18 @@ class StoreApiDatabaseTest {
     @Autowired private ObjectMapper mapper;
     @Autowired private Clock clock;
     private MockMvc mvc;
-    private String storeId;
+    private final String storeId = "S-1";
     private UUID cartId;
     private UUID stockId;
     /**
-     * Создаёт отдельный магазин, принятую поставку и остаток: 10 единиц товара по 120.00 рублей.
-     * Подготавливает данные через JPA без сообщений Kafka.
+     * В существующем московском магазине создаёт поставку и остаток 10 единиц по 120.00 через JPA.
+     * Сценарии выполняются по очереди в отдельной БД класса. Конкурентные операции внутри теста
+     * по-прежнему используют разные транзакции.
      */
     @BeforeEach void prepare() {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        storeId = "S-" + UUID.randomUUID(); cartId = UUID.randomUUID(); stockId = UUID.randomUUID();
+        cartId = UUID.randomUUID(); stockId = UUID.randomUUID();
         writeDb(() -> {
-            stores.saveAndFlush(StoreScopeEntity.builder().storeId(storeId).build());
             receipts.saveAndFlush(ReceiptEntity.builder().storeId(storeId).deliveryId("D-1").deliverySequence(1)
                     .fingerprint("a".repeat(64)).receivedAt(clock.instant()).postedAt(clock.instant())
                     .appliedAt(clock.instant()).payload("{}").build());
@@ -105,15 +110,15 @@ class StoreApiDatabaseTest {
         });
     }
     /**
-     * Удаляет данные только своего магазина, сначала зависимые строки, затем магазин. Схема и начальные данные
-     * миграций сохраняются.
+     * После сценария удаляет изменяемые данные S-1 из контейнера класса в порядке зависимостей.
+     * Оба магазина, созданные миграцией, сохраняются.
      */
     @AfterEach void cleanup() {
         writeDb(() -> {
             entities.createQuery("delete from IncomingDiagnosticEntity d where d.topic in :topics")
                     .setParameter("topics", List.of("invalid-" + storeId, "goods-" + storeId)).executeUpdate();
             for (String entity : List.of("OutboxEntity", "StockExpenseEntity", "SubmissionEntity", "CartItemEntity",
-                    "CartEntity", "StockMovementEntity", "InventoryEntity", "ProcessedEventEntity", "ReceiptEntity", "StoreScopeEntity")) {
+                    "CartEntity", "StockMovementEntity", "InventoryEntity", "ProcessedEventEntity", "ReceiptEntity")) {
                 entities.createQuery("delete from " + entity + " e where e.storeId = :store")
                         .setParameter("store", storeId).executeUpdate();
             }
@@ -298,6 +303,37 @@ class StoreApiDatabaseTest {
         assertThat(readDb(() -> entities.find(StockExpenseEntity.class, new StockExpenseId(accepted.submissionId(), stockId)).getQuantity())).isEqualTo(3);
         assertThat(read(mvc.perform(get("/stores/"+storeId+"/submissions/"+accepted.submissionId())).andExpect(status().isOk()).andReturn(),Submission.class)).isEqualTo(accepted);
     }
+    /**
+     * STORE-API-DB-015. При наличии товара только в Москве запрашивает настройки сайта.
+     * Список должен включать и пустой петербургский магазин, а каталог S-2 не должен видеть товар S-1.
+     */
+    @Test
+    void showsBothStoresRegardlessOfStock() throws Exception {
+        var result = mvc.perform(get("/ui/config")).andExpect(status().isOk()).andReturn();
+        UiSettings settings = read(result, UiSettings.class);
+        assertThat(settings.warehouseBaseUrl()).isEqualTo("http://localhost:6791");
+        assertThat(settings.stores()).containsExactly(
+                new StoreOption("S-1", "Москва"), new StoreOption("S-2", "Санкт-Петербург"));
+        mvc.perform(get("/stores/S-2/catalog")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    /**
+     * STORE-JPA-012. У пустого S-2 нет зависимых строк. Удаление должно отклоняться именно
+     * защитой справочника. Тест в любом случае отменяет свою транзакцию.
+     */
+    @Test
+    void protectsStoreWithoutStock() {
+        assertThatThrownBy(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            stores.deleteById("S-2");
+            stores.flush();
+        })).rootCause().isInstanceOfSatisfying(java.sql.SQLException.class,
+                error -> assertThat(error.getSQLState()).isEqualTo("23514"));
+        assertThat(stores.findAll()).extracting(StoreScopeEntity::getStoreId)
+                .containsExactlyInAnyOrder("S-1", "S-2");
+    }
+
     /**
      * Сохраняет через JPA пустую корзину версии 0. Позиции добавляет сам сценарий отдельным вызовом.
      */
