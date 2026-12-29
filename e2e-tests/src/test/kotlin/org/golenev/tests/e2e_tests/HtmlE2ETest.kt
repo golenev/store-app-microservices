@@ -14,6 +14,7 @@ import io.qameta.allure.Epic
 import io.qameta.allure.Feature
 import org.golenev.commondto.Cart
 import org.golenev.commondto.DeliveryReceived
+import org.golenev.commondto.ProductType
 import org.golenev.commondto.SubmitCart
 import org.golenev.config.Environment
 import org.golenev.db.tables.receivedEvents.ReceivedEventsDao
@@ -38,7 +39,7 @@ class HtmlE2ETest {
     private val requestFilters = mutableListOf<String>()
     private val responseFilters = mutableListOf<String>()
     private val storeService = StoreServiceDao()
-    private val createdProductId = "P-${UUID.randomUUID()}"
+    private val createdProductId = UUID.randomUUID().toString()
     private val scope: Scope = "S-1" to "MOSCOW"
 
     /** Настраивает Selenide и читаемый Allure listener как в референсе. Тест создаёт собственные товары до проверок. */
@@ -389,6 +390,48 @@ class HtmlE2ETest {
         }
         step("Проверяем, что каждая страница запросила настройки STORE один раз") {
             requests.count { it.first == "/ui/config" }.shouldBe(2)
+        }
+    }
+
+    /**
+     * Поставщик исправляет неверный код кнопкой UUID и отправляет в Москву по одной позиции
+     * каждого типа по 100 рублей. В каталоге должны появиться четыре разных кода, названия
+     * типов и цены с соответствующими наценками. Ошибочный код не должен уйти в WAREHOUSE.
+     */
+    @Test @AllureId("164") @DisplayName("Поставщик создаёт UUID и передаёт все четыре типа товара в каталог")
+    fun productTypesAndGeneratedIds() {
+        supplierPage.open()
+        supplierPage.checkProductTypes()
+        val invalidRequests = interceptPageRequests(getSelenideProxy()) {
+            supplierPage.fill("P-1", 2, "100.00", "Проверка кода", "Позиция с неверным UUID")
+            supplierPage.send()
+            supplierPage.checkInvalidProductId()
+        }
+        invalidRequests.none { it.first == "/technical/deliveries" }.shouldBeTrue()
+
+        val expectedPrices = mapOf(
+            ProductType.DRY_FOOD to "103.00",
+            ProductType.FROZEN_FOOD to "110.00",
+            ProductType.DRINKS_AND_ALCOHOL to "115.00",
+            ProductType.NON_FOOD to "120.00"
+        )
+        val products = mutableMapOf<ProductType, String>()
+        for (type in expectedPrices.keys) {
+            if (products.isNotEmpty()) supplierPage.newDelivery()
+            val id = supplierPage.generateProductId()
+            UUID.fromString(id).toString().shouldBe(id)
+            products.values.contains(id).shouldBeFalse()
+            products[type] = id
+            supplierPage.fillDetails(type, 2, "100.00", "Товар ${type.label}", "Проверка наценки")
+            supplierPage.send()
+            supplierPage.checkPosted()
+        }
+
+        catalogPage.open()
+        for ((type, id) in products) {
+            catalogPage.awaitProduct(id, 2, expectedPrices.getValue(type))
+            catalogPage.checkProductType(id, type)
+            Shop.stock(scope, id).shouldNotBeNull().productType.shouldBe(type)
         }
     }
 

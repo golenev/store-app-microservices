@@ -29,12 +29,9 @@
             "name": "productType",
             "in": "query",
             "required": true,
-            "description": "Параметр quote.",
+            "description": "Тип товара для выбора правила наценки.",
             "schema": {
-              "enum": [
-                "FOOD",
-                "NON_FOOD"
-              ]
+              "$ref": "./schemas/shop-v1.schema.json#/$defs/ProductType"
             }
           },
           {
@@ -645,6 +642,7 @@
           "WAREHOUSE"
         ],
         "operationId": "publishDelivery",
+        "description": "В каждой строке передайте категорию productType и код товара productId в формате UUID с дефисами. При повторной поставке того же товара используйте тот же UUID.",
         "parameters": [],
         "responses": {
           "202": {

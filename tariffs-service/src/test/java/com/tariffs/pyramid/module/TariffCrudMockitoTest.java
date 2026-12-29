@@ -1,17 +1,26 @@
 package com.tariffs.pyramid.module;
 
+import com.tariffs.dto.QuoteRequest;
+import com.tariffs.dto.QuoteResponse;
 import com.tariffs.dto.RuleRequest;
 import com.tariffs.exception.TariffApiException;
+import com.tariffs.model.ProductType;
 import com.tariffs.model.Rule;
 
 import com.tariffs.repository.TariffRuleRepository;
+import com.tariffs.service.TariffQuoteService;
 import com.tariffs.service.TariffRuleService;
 import jakarta.validation.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
+import java.math.BigDecimal;
 import java.util.*;
+import static com.tariffs.model.ProductType.DRY_FOOD;
+import static com.tariffs.model.ProductType.NON_FOOD;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -42,6 +51,23 @@ class TariffCrudMockitoTest {
     @AfterEach void cleanup() { validation.close(); }
 
     /**
+     * Репозиторий возвращает правило только для запрошенной категории. Проверяем, что при расчёте
+     * сервис передаёт тип товара без замены и возвращает ставку и версию именно этого правила.
+     *
+     * @param type одна из категорий товара, допустимых для расчёта
+     */
+    @ParameterizedTest(name = "Расчёт наценки по категории {0}")
+    @EnumSource(ProductType.class)
+    void quotesRequestedProductType(ProductType type) {
+        var terms = new Rule(id, 2, type, "MOSCOW", "RUB", "0.00", "500.00", "0.14");
+        when(repository.matching(type, "MOSCOW", "RUB", new BigDecimal("100.00"))).thenReturn(List.of(terms));
+
+        var quote = new TariffQuoteService(service).quote(new QuoteRequest(type, "100.00", "RUB", "MOSCOW"));
+
+        assertThat(quote).isEqualTo(new QuoteResponse("0.14", id, 2));
+    }
+
+    /**
      * TAR-CRUD-001-MOCK. Репозиторий допускает создание. Передаёт тип {@code NON_FOOD}, валюту {@code RUB},
      * границы 0.00–500.00 и наценку 0.20. Проверяет все поля, версию 1 и передачу исходных условий и нового
      * UUID в запись. Ответ чтения задан тестом; сохранение SQL здесь не проверяется.
@@ -69,7 +95,7 @@ class TariffCrudMockitoTest {
     }
 
     /**
-     * TAR-CRUD-003-MOCK. Заменяет правило версии 1: тип {@code FOOD}, нижняя граница 5.00, верхнего предела
+     * TAR-CRUD-003-MOCK. Заменяет правило версии 1: тип {@code DRY_FOOD}, нижняя граница 5.00, верхнего предела
      * нет, наценка 0.30. Проверяет прежний UUID, версию 2, новые поля, блокировку и передачу полной замены
      * репозиторию. Версию 2 возвращает Mockito; увеличение версии в SQL здесь не выполняется.
      */
@@ -150,20 +176,20 @@ class TariffCrudMockitoTest {
      *
      * @return допустимые исходные условия правила
      */
-    private RuleRequest input() { return new RuleRequest("NON_FOOD", "PYRAMID", "RUB", "0.00", "500.00", "0.20"); }
+    private RuleRequest input() { return new RuleRequest(NON_FOOD, "PYRAMID", "RUB", "0.00", "500.00", "0.20"); }
     /**
      * Возвращает новые условия: другой тип товара и отсутствие верхней границы. Эти значения позволяют
      * обнаружить неполную замену полей.
      *
      * @return новые условия полной замены правила
      */
-    private RuleRequest replacement() { return new RuleRequest("FOOD", "PYRAMID", "RUB", "5.00", null, "0.30"); }
+    private RuleRequest replacement() { return new RuleRequest(DRY_FOOD, "PYRAMID", "RUB", "5.00", null, "0.30"); }
     /**
      * Возвращает неверные условия: нижняя и верхняя границы цены равны 100.00.
      *
      * @return неверные условия с равными границами цены
      */
-    private RuleRequest invalid() { return new RuleRequest("NON_FOOD", "PYRAMID", "RUB", "100.00", "100.00", "0.20"); }
+    private RuleRequest invalid() { return new RuleRequest(NON_FOOD, "PYRAMID", "RUB", "100.00", "100.00", "0.20"); }
     /**
      * Создаёт заранее заданный ответ репозитория из условий, UUID и версии. Это ответ подставной зависимости,
      * а не сохранение записи.

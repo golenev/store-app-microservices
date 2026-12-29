@@ -1,5 +1,6 @@
 package org.golenev.db.tables.tariffRules
 
+import org.golenev.commondto.ProductType
 import java.math.BigDecimal
 import java.util.UUID
 
@@ -18,7 +19,7 @@ import java.util.UUID
 data class TariffRuleRow(
     val tariffRuleId: UUID,
     val version: Long,
-    val productType: String,
+    val productType: ProductType,
     val cityId: String,
     val currency: String,
     val lowerBound: BigDecimal,

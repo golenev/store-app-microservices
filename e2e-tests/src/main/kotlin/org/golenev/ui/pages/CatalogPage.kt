@@ -12,6 +12,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.qameta.allure.Step
+import org.golenev.commondto.ProductType
 import org.golenev.ui.allure.name
 import java.time.Duration
 
@@ -58,6 +59,13 @@ class CatalogPage {
         add.shouldBe(enabled).click()
         cartItems.shouldHave(text("$quantity × $expectedUnitPrice"))
         submit.shouldBe(enabled)
+    }
+
+    /** Находит карточку по коду поставленного товара и проверяет подпись типа для покупателя. */
+    @Step("Проверяем тип {productType} в карточке товара {productId}")
+    fun checkProductType(productId: String, productType: ProductType) {
+        val card = cards.findBy(attribute("data-product-id", productId))
+        card.find(".product-type").name("Тип товара $productId").shouldBe(visible).shouldHave(exactText(productType.label))
     }
 
     /** Обновляет каталог до появления ожидаемого остатка и цены; ожидание доставки между сервисами остаётся внутри страницы. */

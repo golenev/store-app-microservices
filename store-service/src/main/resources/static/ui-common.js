@@ -6,6 +6,13 @@ export class ApiError extends Error {
     }
 }
 
+export const productTypes = Object.freeze({
+    NON_FOOD: 'Нон-фуд / Сопутствующие товары',
+    DRY_FOOD: 'Бакалея',
+    FROZEN_FOOD: 'Заморозка',
+    DRINKS_AND_ALCOHOL: 'Напитки и алкоголь'
+});
+
 const messages = {
     INSUFFICIENT_STOCK: 'Товара уже недостаточно. Остаток обновлён; уменьшите количество в корзине.',
     CART_VERSION_CONFLICT: 'Корзина изменилась. Показана её актуальная версия; проверьте состав перед повтором.',
@@ -80,6 +87,19 @@ export async function loadStorePicker(picker) {
     }
     picker.replaceChildren(...options);
     return warehouseBaseUrl;
+}
+
+/**
+ * Проверяет полный формат UUID и приводит код к нижнему регистру до создания события поставки.
+ * @param {string} value код продукта из поля формы без удаления пробелов
+ * @returns {string} код из пяти групп шестнадцатеричных цифр
+ * @throws {Error} если код нельзя отправить как UUID
+ */
+export function productUuid(value) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
+        throw new Error('Код продукта должен быть UUID в формате 8-4-4-4-12. Введите готовый код или нажмите «Сгенерировать UUID».');
+    }
+    return value.toLowerCase();
 }
 
 /** Normalizes a decimal input to two digits using strings only; money never passes through Number/parseFloat. */

@@ -5,6 +5,7 @@ import com.tariffs.dto.QuoteResponse;
 import com.tariffs.dto.RuleRequest;
 import com.tariffs.dto.RulesResponse;
 import com.tariffs.exception.TariffApiException;
+import com.tariffs.model.ProductType;
 import com.tariffs.model.Rule;
 
 import com.tariffs.service.TariffRuleService;
@@ -41,7 +42,7 @@ public class TariffRuleController {
      * Возвращает наценку, UUID и версию правила для товара, закупочной цены, валюты и города. Отсутствие
      * обязательного параметра приводит к HTTP 400.
      *
-     * @param productType тип товара: {@code FOOD} или {@code NON_FOOD}
+     * @param typeCode точное имя категории из URL без удаления пробелов
      * @param purchasePrice закупочная цена строкой с двумя знаками после точки
      * @param currency код валюты; в текущем контракте разрешён {@code RUB}
      * @param cityId идентификатор города, для которого выбирается тариф
@@ -49,10 +50,16 @@ public class TariffRuleController {
      * @return наценка, UUID и версия выбранного тарифного правила
      */
     @GetMapping("/quote")
-    public QuoteResponse quote(@RequestParam String productType, @RequestParam String purchasePrice,
+    public QuoteResponse quote(@RequestParam("productType") String typeCode, @RequestParam String purchasePrice,
                                @RequestParam String currency, @RequestParam String cityId,
                                HttpServletResponse response) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        ProductType productType;
+        try {
+            productType = ProductType.fromCode(typeCode);
+        } catch (IllegalArgumentException unknownType) {
+            throw new TariffApiException(400, "VALIDATION_ERROR", "Invalid productType");
+        }
         return quotes.quote(new QuoteRequest(productType, purchasePrice, currency, cityId));
     }
 

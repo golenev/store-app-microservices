@@ -4,6 +4,7 @@ import com.shop.warehouse.dto.Failure;
 import com.shop.warehouse.exception.DeliveryException;
 import com.shop.warehouse.messaging.dto.InputLine;
 import com.shop.warehouse.model.Accepted;
+import com.shop.warehouse.model.ProductType;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.*;
@@ -71,10 +72,18 @@ public class DeliveryCodec {
             Set<String> lineIds = new HashSet<>(), products = new HashSet<>();
             for (JsonNode item : items) {
                 fields(item, Set.of("lineId", "productId", "productType", "shortName", "description", "quantity", "purchasePrice", "currency"));
-                String lineId = identifier(text(item, "lineId")), productId = identifier(text(item, "productId"));
+                String lineId = identifier(text(item, "lineId"));
+                String productId = text(item, "productId");
+                require(productId.matches(UUID_PATTERN), "Invalid productId: expected UUID");
+                productId = productId.toLowerCase(Locale.ROOT);
                 require(lineIds.add(lineId) && products.add(productId), "Duplicate lineId or productId");
-                String type = text(item, "productType"), name = text(item, "shortName"), description = text(item, "description");
-                require(Set.of("FOOD", "NON_FOOD").contains(type), "Invalid productType");
+                ProductType type;
+                try {
+                    type = ProductType.valueOf(text(item, "productType"));
+                } catch (IllegalArgumentException unknownType) {
+                    throw invalid("Invalid productType");
+                }
+                String name = text(item, "shortName"), description = text(item, "description");
                 require(!name.isBlank() && name.codePointCount(0, name.length()) <= 255, "Invalid shortName");
                 require(description.codePointCount(0, description.length()) <= 2000, "Invalid description");
                 JsonNode quantity = item.path("quantity");
@@ -122,7 +131,7 @@ public class DeliveryCodec {
      * цифрой; далее разрешены также {@code . _ : -}. Возвращает исходную строку, а нарушение формата отклоняет
      * с {@code VALIDATION_ERROR}.
      *
-     * @param value проверяемый идентификатор магазина, поставки, продукта или строки
+     * @param value проверяемый идентификатор магазина, поставки или строки
      * @return допустимый идентификатор без изменений
      */
     public String identifier(String value) {
@@ -186,6 +195,7 @@ public class DeliveryCodec {
 
     /**
      * Вычисляет SHA-256 содержимого поставки: упорядочивает строки по {@code lineId} и поля объектов по имени.
+     * Регистр букв в UUID товара не влияет на результат.
      * Идентификатор и время транспортного события в расчёт не входят, поэтому повтор с тем же содержимым можно
      * распознать.
      *
@@ -196,7 +206,13 @@ public class DeliveryCodec {
         ObjectNode normalized = ((ObjectNode) payload).deepCopy();
         if (normalized.path("items").isArray()) {
             List<JsonNode> items = new ArrayList<>();
-            normalized.get("items").forEach(items::add);
+            for (JsonNode item : normalized.get("items")) {
+                if (item instanceof ObjectNode line && line.path("productId").isTextual()) {
+                    String id = line.get("productId").textValue();
+                    if (id.matches(UUID_PATTERN)) line.put("productId", id.toLowerCase(Locale.ROOT));
+                }
+                items.add(item);
+            }
             items.sort(Comparator.comparing(item -> item.path("lineId").asText()));
             normalized.set("items", mapper.valueToTree(items));
         }

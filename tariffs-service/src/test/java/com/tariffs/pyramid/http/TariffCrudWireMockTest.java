@@ -11,6 +11,8 @@ import org.junit.jupiter.api.*;
 import java.util.*;
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
+import static com.tariffs.model.ProductType.DRY_FOOD;
+import static com.tariffs.model.ProductType.NON_FOOD;
 import static org.assertj.core.api.Assertions.*;
 
 /**
@@ -65,7 +67,7 @@ class TariffCrudWireMockTest {
     }
 
     /**
-     * TAR-CRUD-003-HTTP. Отправляет замену: {@code FOOD}, нижняя граница 5.00, {@code upperBound = null},
+     * TAR-CRUD-003-HTTP. Отправляет замену: {@code DRY_FOOD}, нижняя граница 5.00, {@code upperBound = null},
      * наценка 0.30. WireMock отвечает прежним UUID и версией 2 на PUT и GET. Проверяет новые поля и явное
      * присутствие {@code null} в JSON запроса.
      */
@@ -168,20 +170,20 @@ class TariffCrudWireMockTest {
      *
      * @return допустимые исходные условия правила
      */
-    private RuleRequest input() { return new RuleRequest("NON_FOOD", "PYRAMID", "RUB", "0.00", "500.00", "0.20"); }
+    private RuleRequest input() { return new RuleRequest(NON_FOOD, "PYRAMID", "RUB", "0.00", "500.00", "0.20"); }
     /**
      * Возвращает полный набор новых условий. Верхняя граница явно передаётся в JSON как {@code upperBound =
      * null}.
      *
      * @return новые условия полной замены правила
      */
-    private RuleRequest replacement() { return new RuleRequest("FOOD", "PYRAMID", "RUB", "5.00", null, "0.30"); }
+    private RuleRequest replacement() { return new RuleRequest(DRY_FOOD, "PYRAMID", "RUB", "5.00", null, "0.30"); }
     /**
      * Возвращает неверный диапазон цены с двумя границами 100.00.
      *
      * @return неверные условия с равными границами цены
      */
-    private RuleRequest invalid() { return new RuleRequest("NON_FOOD", "PYRAMID", "RUB", "100.00", "100.00", "0.20"); }
+    private RuleRequest invalid() { return new RuleRequest(NON_FOOD, "PYRAMID", "RUB", "100.00", "100.00", "0.20"); }
     /**
      * Создаёт заранее заданную модель ответа WireMock. UUID и версия назначаются тестом, а не вычисляются
      * клиентом.

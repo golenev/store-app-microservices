@@ -138,7 +138,7 @@ public class GoodsReceiptRepository {
      * @param stock UUID позиции остатка магазина
      * @param store идентификатор магазина
      * @param product идентификатор продукта
-     * @param productType тип товара: {@code FOOD} или {@code NON_FOOD}
+     * @param productType категория товара для выбора наценки
      * @param shortName краткое название товара
      * @param description описание товара
      * @param price продажная цена как точное десятичное число
@@ -147,7 +147,7 @@ public class GoodsReceiptRepository {
      * @param sequence неизменяемый номер первой приёмки поставки в WAREHOUSE для магазина
      * @return число изменённых строк; 0, если запись не найдена или условие изменения не выполнено
      */
-    public int insertStock(UUID stock, String store, String product, String productType, String shortName, String description, BigDecimal price, String currency, int quantity, long sequence) {
+    public int insertStock(UUID stock, String store, String product, ProductType productType, String shortName, String description, BigDecimal price, String currency, int quantity, long sequence) {
         entities.persist(InventoryEntity.builder().stockItemId(stock).storeId(store).productId(product)
                 .productType(productType).shortName(shortName).description(description).unitPrice(price)
                 .currency(currency).availableQuantity(quantity).lastDeliverySequence(sequence).build());

@@ -1,5 +1,6 @@
 package com.shop.warehouse.repository;
 
+import com.shop.warehouse.model.ProductType;
 import com.shop.warehouse.codec.DeliveryCodec;
 import com.shop.warehouse.dto.Failure;
 import com.shop.warehouse.dto.Line;
@@ -114,7 +115,7 @@ public class DeliveryRepository {
      * @param delivery идентификатор поставки внутри магазина
      * @param lineId идентификатор строки внутри поставки
      * @param product идентификатор продукта
-     * @param productType тип товара: {@code FOOD} или {@code NON_FOOD}
+     * @param productType категория товара для выбора наценки
      * @param shortName краткое название товара
      * @param description описание товара
      * @param quantity количество единиц товара
@@ -122,11 +123,11 @@ public class DeliveryRepository {
      * @param currency код валюты; в текущем контракте разрешён {@code RUB}
      * @return число изменённых строк; 0, если запись не найдена или условие изменения не выполнено
      */
-    public int insertInputLine(String store, String delivery, String lineId, String product, String productType, String shortName, String description, int quantity, BigDecimal price, String currency) {
+    public int insertInputLine(String store, String delivery, String lineId, String product, ProductType productType, String shortName, String description, int quantity, BigDecimal price, String currency) {
         return jdbc.update("""
                     INSERT INTO delivery_items(store_id,delivery_id,line_id,product_id,product_type,short_name,description,quantity,purchase_price,currency)
                     VALUES(?,?,?,?,?,?,?,?,?,?)
-                    """, store, delivery, lineId, product, productType, shortName, description, quantity, price, currency);
+                    """, store, delivery, lineId, product, productType.name(), shortName, description, quantity, price, currency);
     }
 
     /**
@@ -189,7 +190,7 @@ public class DeliveryRepository {
     public List<Line> lines(String store, String delivery) {
         return jdbc.query("SELECT * FROM delivery_items WHERE store_id=? AND delivery_id=? ORDER BY line_id", (row, number) -> {
             BigDecimal rate = row.getBigDecimal("markup_rate"), sale = row.getBigDecimal("sale_price");
-            return new Line(row.getString("line_id"), row.getString("product_id"), row.getString("product_type"),
+            return new Line(row.getString("line_id"), row.getString("product_id"), ProductType.valueOf(row.getString("product_type")),
                     row.getString("short_name"), row.getString("description"), row.getInt("quantity"),
                     row.getBigDecimal("purchase_price").toPlainString(), row.getString("currency"),
                     rate == null ? null : rate.toPlainString(), row.getObject("tariff_rule_id", UUID.class),

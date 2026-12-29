@@ -4,6 +4,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.qameta.allure.AllureId
 import io.restassured.response.Response
 import org.golenev.commondto.ApiError
+import org.golenev.commondto.ProductType
 import org.golenev.commondto.RuleInput
 import org.golenev.commondto.TariffRule
 import org.golenev.restapi.crud.endpoints.TariffCrudServiceDao
@@ -101,22 +102,22 @@ class TariffCrudApiTest {
     }
 
     /**
-     * TAR-CRUD-003-API. Версию 1 заменяем на FOOD, нижнюю границу 5.00, null верхнего предела и ставку 0.30. Проверяем прежний UUID, version=2, все новые поля и их сохранение через GET.
+     * TAR-CRUD-003-API. Версию 1 заменяем на DRY_FOOD, нижнюю границу 5.00, null верхнего предела и ставку 0.30. Проверяем прежний UUID, version=2, все новые поля и их сохранение через GET.
      * Данные и ожидаемое правило совпадают с одноимёнными сценариями Mockito, WireMock и PostgreSQL.
      */
     @AllureId("TAR-CRUD-003-API")
     @Test
-    @DisplayName("Тарифное правило меняет условия на наценку 30% для продовольственных товаров и сохраняется в версии 2")
+    @DisplayName("Тарифное правило меняет условия на наценку 30% для бакалеи и сохраняется в версии 2")
     fun shouldReplaceTariffRuleTermsWithVersionTwo() {
         val creationRequest = prepareRuleTemplate()
         val originalRule = createRuleTemplate(creationRequest).`as`(TariffRule::class.java)
-        val replacement = step("Подготавливаем новые условия тарифного правила: продовольственные товары города $cityId, закупочная цена от 5.00 рублей без верхнего предела, наценка 30%") {
+        val replacement = step("Подготавливаем новые условия тарифного правила: бакалея города $cityId, закупочная цена от 5.00 рублей без верхнего предела, наценка 30%") {
             RuleInput(
-                productType = "FOOD", cityId = cityId, currency = "RUB",
+                productType = ProductType.DRY_FOOD, cityId = cityId, currency = "RUB",
                 lowerBound = "5.00", upperBound = null, markupRate = "0.30",
             )
         }
-        val updatedRule = step("Заменяем условия тарифного правила ${originalRule.tariffRuleId}: продовольственные товары, закупочная цена от 5.00 рублей без верхнего предела, наценка 30%") {
+        val updatedRule = step("Заменяем условия тарифного правила ${originalRule.tariffRuleId}: бакалея, закупочная цена от 5.00 рублей без верхнего предела, наценка 30%") {
             tariffService.updateRule(originalRule.tariffRuleId, replacement).`as`(TariffRule::class.java)
         }
         step("Проверяем, что тарифное правило ${originalRule.tariffRuleId} сохранило идентификатор и получило новые условия наценки в версии 2") {
@@ -132,7 +133,7 @@ class TariffCrudApiTest {
         val savedRule = step("Читаем тарифное правило ${originalRule.tariffRuleId} после замены условий наценки") {
             tariffService.getRule(originalRule.tariffRuleId).`as`(TariffRule::class.java)
         }
-        step("Проверяем, что тарифное правило ${originalRule.tariffRuleId} сохранило условия для продовольственных товаров и версию 2") {
+        step("Проверяем, что тарифное правило ${originalRule.tariffRuleId} сохранило условия для бакалеи и версию 2") {
             savedRule.shouldBe(updatedRule, "GET возвращает результат PUT")
         }
     }
@@ -191,13 +192,13 @@ class TariffCrudApiTest {
         val ruleId = step("Выбираем идентификатор тарифного правила, которое не было создано") {
             UUID.randomUUID().toString()
         }
-        val replacement = step("Подготавливаем новые условия тарифного правила: продовольственные товары города $cityId, закупочная цена от 5.00 рублей без верхнего предела, наценка 30%") {
+        val replacement = step("Подготавливаем новые условия тарифного правила: бакалея города $cityId, закупочная цена от 5.00 рублей без верхнего предела, наценка 30%") {
             RuleInput(
-                productType = "FOOD", cityId = cityId, currency = "RUB",
+                productType = ProductType.DRY_FOOD, cityId = cityId, currency = "RUB",
                 lowerBound = "5.00", upperBound = null, markupRate = "0.30",
             )
         }
-        val updateError = step("Пытаемся задать отсутствующему тарифному правилу $ruleId наценку 30% для продовольственных товаров с закупочной ценой от 5.00 рублей") {
+        val updateError = step("Пытаемся задать отсутствующему тарифному правилу $ruleId наценку 30% для бакалеи с закупочной ценой от 5.00 рублей") {
             tariffService.updateRule(ruleId, replacement, expectedStatus = 404).`as`(ApiError::class.java)
         }
         step("Проверяем отказ в замене условий тарифного правила $ruleId: правило не найдено") {
@@ -301,7 +302,7 @@ class TariffCrudApiTest {
     private fun prepareRuleTemplate(): RuleInput {
         return step("Подготавливаем условия тарифного правила для непродовольственных товаров города $cityId: закупочная цена 0.00–500.00 рублей, наценка 20%; правило ещё не создано") {
             RuleInput(
-                productType = "NON_FOOD", cityId = cityId, currency = "RUB",
+                productType = ProductType.NON_FOOD, cityId = cityId, currency = "RUB",
                 lowerBound = "0.00", upperBound = "500.00", markupRate = "0.20",
             )
         }

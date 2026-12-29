@@ -24,12 +24,15 @@
 </p>
 <main class="panel wide">
 <form id="delivery-form" class="form-grid">
-<label>Код продукта<input name="productId" required maxlength="64" placeholder="P-COFFEE">
-</label>
-<label>Тип товара<select name="type">
-<option value="NON_FOOD">Непродовольственный</option>
-<option value="FOOD">Продовольственный</option>
-</select>
+<div class="product-code">
+<label for="product-id">Код продукта</label>
+<div class="product-code-row">
+<input id="product-id" name="productId" required placeholder="UUID продукта" aria-describedby="product-id-hint" spellcheck="false">
+<button id="generate-product-id" type="button" class="secondary" disabled>Сгенерировать UUID</button>
+</div>
+<small id="product-id-hint" class="hint">Для нового товара создайте UUID. Для пополнения введите прежний код.</small>
+</div>
+<label>Тип товара<select name="type" required></select>
 </label>
 <label>Название<input name="shortName" required maxlength="255">
 </label>

@@ -2,10 +2,15 @@ package com.tariffs.pyramid.api_database;
 
 import com.tariffs.dto.RuleRequest;
 import com.tariffs.dto.RulesResponse;
+import com.tariffs.model.ProductType;
 import com.tariffs.model.Rule;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
@@ -17,6 +22,11 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.*;
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.stream.Stream;
+import static com.tariffs.model.ProductType.DRINKS_AND_ALCOHOL;
+import static com.tariffs.model.ProductType.DRY_FOOD;
+import static com.tariffs.model.ProductType.FROZEN_FOOD;
+import static com.tariffs.model.ProductType.NON_FOOD;
 import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -46,6 +56,83 @@ class TariffApiDatabaseTest {
     @AfterEach void cleanup() { jdbc.update("DELETE FROM tariff_rules WHERE city_id=?",cityId); }
 
     /**
+     * Запрашивает одну и ту же позицию в двух городах после применения миграций. Проверяет наценку
+     * каждого ценового диапазона и версию правила, включая перенесённые правила бакалеи.
+     *
+     * @param type категория товара
+     * @param price закупочная цена внутри первого диапазона или на нижней границе следующего
+     * @param moscowRate ожидаемая доля наценки в Москве
+     * @param spbRate ожидаемая доля наценки в Санкт-Петербурге
+     */
+    @ParameterizedTest(name = "Наценка {0} при цене {1} в Москве и Санкт-Петербурге")
+    @MethodSource("cityRates")
+    void quotesCityRates(ProductType type, String price, String moscowRate, String spbRate) throws Exception {
+        int version = type == DRY_FOOD ? 2 : 1;
+        mvc.perform(get("/tariffs/quote")
+                        .param("cityId", "MOSCOW").param("productType", type.name())
+                        .param("currency", "RUB").param("purchasePrice", price))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.markupRate").value(moscowRate))
+                .andExpect(jsonPath("$.tariffVersion").value(version));
+        mvc.perform(get("/tariffs/quote")
+                        .param("cityId", "SPB").param("productType", type.name())
+                        .param("currency", "RUB").param("purchasePrice", price))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.markupRate").value(spbRate))
+                .andExpect(jsonPath("$.tariffVersion").value(version));
+    }
+
+    /**
+     * Задаёт ожидаемые значения независимо от миграций и запросов сервиса.
+     *
+     * @return категория, закупочная цена и ставки для Москвы и Санкт-Петербурга
+     */
+    private static Stream<Arguments> cityRates() {
+        return Stream.of(
+                Arguments.of(DRY_FOOD, "0.01", "0.01", "0.02"),
+                Arguments.of(DRY_FOOD, "100.00", "0.03", "0.04"),
+                Arguments.of(DRY_FOOD, "300.00", "0.05", "0.06"),
+                Arguments.of(DRY_FOOD, "500.00", "0.10", "0.11"),
+                Arguments.of(FROZEN_FOOD, "0.01", "0.08", "0.09"),
+                Arguments.of(FROZEN_FOOD, "100.00", "0.10", "0.11"),
+                Arguments.of(FROZEN_FOOD, "300.00", "0.12", "0.13"),
+                Arguments.of(FROZEN_FOOD, "500.00", "0.15", "0.16"),
+                Arguments.of(DRINKS_AND_ALCOHOL, "0.01", "0.12", "0.13"),
+                Arguments.of(DRINKS_AND_ALCOHOL, "100.00", "0.15", "0.16"),
+                Arguments.of(DRINKS_AND_ALCOHOL, "300.00", "0.18", "0.19"),
+                Arguments.of(DRINKS_AND_ALCOHOL, "500.00", "0.22", "0.23"),
+                Arguments.of(NON_FOOD, "0.01", "0.20", "0.21"),
+                Arguments.of(NON_FOOD, "500.00", "0.25", "0.26"),
+                Arguments.of(NON_FOOD, "1000.00", "0.30", "0.31"));
+    }
+
+    /**
+     * Передаёт старый, неизвестный, числовой код и имена с неверным регистром или пробелами. Ни один запрос
+     * не должен вернуть расчёт или добавить правило в город теста.
+     */
+    @Test
+    @DisplayName("Недопустимый код категории отклоняется при расчёте и создании правила")
+    void rejectsUnsupportedProductType() throws Exception {
+        ObjectNode rule = mapper.valueToTree(input());
+        for (String invalid : List.of("FOOD", "UNDEFINED", "0", " DRY_FOOD ", "dry_food")) {
+            mvc.perform(get("/tariffs/quote")
+                            .param("productType", invalid).param("cityId", "MOSCOW")
+                            .param("currency", "RUB").param("purchasePrice", "100.00"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+            rule.put("productType", invalid);
+            mvc.perform(post("/tariffs/rules").contentType("application/json").content(rule.toString()))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        }
+        rule.put("productType", 0);
+        mvc.perform(post("/tariffs/rules").contentType("application/json").content(rule.toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM tariff_rules WHERE city_id=?", Integer.class, cityId)).isZero();
+    }
+
+    /**
      * Для одной и той же позиции запрашивает наценку до и после изменения правила в PostgreSQL.
      * Следующий запрос должен увидеть новую ставку и версию, а после удаления правила вернуть 404.
      */
@@ -54,7 +141,7 @@ class TariffApiDatabaseTest {
     void quotesCurrentRuleOnEveryRequest() throws Exception {
         UUID id = insertRule();
         var quote = get("/tariffs/quote")
-                .param("cityId", cityId).param("productType", "NON_FOOD")
+                .param("cityId", cityId).param("productType", NON_FOOD.name())
                 .param("currency", "RUB").param("purchasePrice", "100.00");
 
         mvc.perform(quote).andExpect(status().isOk())
@@ -84,9 +171,9 @@ class TariffApiDatabaseTest {
         RuleRequest request=input();
         var response=mvc.perform(post("/tariffs/rules").contentType("application/json").content(mapper.writeValueAsString(request))).andExpect(status().isCreated()).andReturn();
         Rule actual=read(response,Rule.class); UUID id=actual.tariffRuleId();
-        assertThat(actual).isEqualTo(new Rule(id,1,"NON_FOOD",cityId,"RUB","0.00","500.00","0.20"));
+        assertThat(actual).isEqualTo(new Rule(id,1,NON_FOOD,cityId,"RUB","0.00","500.00","0.20"));
         assertThat(response.getResponse().getHeader("Location")).isEqualTo("/tariffs/rules/"+id);
-        assertThat(stored(id)).containsExactly(new PersistedTariffRule(id,1,"NON_FOOD",cityId,"RUB",new BigDecimal("0.00"),new BigDecimal("500.00"),new BigDecimal("0.200000")));
+        assertThat(stored(id)).containsExactly(new PersistedTariffRule(id,1,NON_FOOD,cityId,"RUB",new BigDecimal("0.00"),new BigDecimal("500.00"),new BigDecimal("0.200000")));
     }
 
     /**
@@ -97,7 +184,7 @@ class TariffApiDatabaseTest {
     void readsRule() throws Exception {
         UUID id=insertRule();
         Rule actual=read(mvc.perform(get("/tariffs/rules/"+id)).andExpect(status().isOk()).andReturn(),Rule.class);
-        assertThat(actual).isEqualTo(new Rule(id,1,"NON_FOOD",cityId,"RUB","0.00","500.00","0.20"));
+        assertThat(actual).isEqualTo(new Rule(id,1,NON_FOOD,cityId,"RUB","0.00","500.00","0.20"));
     }
 
     /**
@@ -106,10 +193,10 @@ class TariffApiDatabaseTest {
      */
     @Test @DisplayName("TAR-CRUD-003-API-DB: замена фиксирует новые условия и версию 2")
     void replacesRule() throws Exception {
-        UUID id=insertRule(); RuleRequest replacement=new RuleRequest("FOOD",cityId,"RUB","5.00",null,"0.30");
+        UUID id=insertRule(); RuleRequest replacement=new RuleRequest(DRY_FOOD,cityId,"RUB","5.00",null,"0.30");
         Rule actual=read(mvc.perform(put("/tariffs/rules/"+id).contentType("application/json").content(mapper.writeValueAsString(replacement))).andExpect(status().isOk()).andReturn(),Rule.class);
-        assertThat(actual).isEqualTo(new Rule(id,2,"FOOD",cityId,"RUB","5.00",null,"0.30"));
-        assertThat(stored(id)).containsExactly(new PersistedTariffRule(id,2,"FOOD",cityId,"RUB",new BigDecimal("5.00"),null,new BigDecimal("0.300000")));
+        assertThat(actual).isEqualTo(new Rule(id,2,DRY_FOOD,cityId,"RUB","5.00",null,"0.30"));
+        assertThat(stored(id)).containsExactly(new PersistedTariffRule(id,2,DRY_FOOD,cityId,"RUB",new BigDecimal("5.00"),null,new BigDecimal("0.300000")));
     }
 
     /**
@@ -141,7 +228,7 @@ class TariffApiDatabaseTest {
     @Test @DisplayName("TAR-CRUD-006-API-DB: замена отсутствующего правила отклоняется без создания строки")
     void rejectsMissingUpdate() throws Exception {
         UUID id=UUID.randomUUID(); assertThat(stored(id)).isEmpty();
-        RuleRequest replacement=new RuleRequest("FOOD",cityId,"RUB","5.00",null,"0.30");
+        RuleRequest replacement=new RuleRequest(DRY_FOOD,cityId,"RUB","5.00",null,"0.30");
         mvc.perform(put("/tariffs/rules/"+id).contentType("application/json").content(mapper.writeValueAsString(replacement))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
         assertThat(stored(id)).isEmpty();
     }
@@ -163,7 +250,7 @@ class TariffApiDatabaseTest {
      */
     @Test @DisplayName("TAR-CRUD-008-API-DB: пустой диапазон не создаёт правило")
     void rejectsInvalidCreate() throws Exception {
-        RuleRequest invalid=new RuleRequest("NON_FOOD",cityId,"RUB","100.00","100.00","0.20");
+        RuleRequest invalid=new RuleRequest(NON_FOOD,cityId,"RUB","100.00","100.00","0.20");
         mvc.perform(post("/tariffs/rules").contentType("application/json").content(mapper.writeValueAsString(invalid))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM tariff_rules WHERE city_id=?",Integer.class,cityId)).isZero();
     }
@@ -174,10 +261,10 @@ class TariffApiDatabaseTest {
      */
     @Test @DisplayName("TAR-CRUD-009-API-DB: отказ замены сохраняет все исходные колонки")
     void rejectsInvalidUpdate() throws Exception {
-        UUID id=insertRule(); RuleRequest invalid=new RuleRequest("NON_FOOD",cityId,"RUB","100.00","100.00","0.20");
+        UUID id=insertRule(); RuleRequest invalid=new RuleRequest(NON_FOOD,cityId,"RUB","100.00","100.00","0.20");
         mvc.perform(put("/tariffs/rules/"+id).contentType("application/json").content(mapper.writeValueAsString(invalid))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
-        assertThat(stored(id)).containsExactly(new PersistedTariffRule(id,1,"NON_FOOD",cityId,"RUB",new BigDecimal("0.00"),new BigDecimal("500.00"),new BigDecimal("0.200000")));
-        assertThat(read(mvc.perform(get("/tariffs/rules/"+id)).andExpect(status().isOk()).andReturn(),Rule.class)).isEqualTo(new Rule(id,1,"NON_FOOD",cityId,"RUB","0.00","500.00","0.20"));
+        assertThat(stored(id)).containsExactly(new PersistedTariffRule(id,1,NON_FOOD,cityId,"RUB",new BigDecimal("0.00"),new BigDecimal("500.00"),new BigDecimal("0.200000")));
+        assertThat(read(mvc.perform(get("/tariffs/rules/"+id)).andExpect(status().isOk()).andReturn(),Rule.class)).isEqualTo(new Rule(id,1,NON_FOOD,cityId,"RUB","0.00","500.00","0.20"));
     }
 
     /**
@@ -187,8 +274,8 @@ class TariffApiDatabaseTest {
     @Test @DisplayName("TAR-CRUD-010-API-DB: прямые изменения SQL становятся видимыми через GET")
     void readsDirectUpdate() throws Exception {
         UUID id=insertRule();
-        jdbc.update("UPDATE tariff_rules SET version=2,product_type='FOOD',lower_bound=5.00,upper_bound=NULL,markup_rate=0.30 WHERE tariff_rule_id=?",id);
-        assertThat(read(mvc.perform(get("/tariffs/rules/"+id)).andExpect(status().isOk()).andReturn(),Rule.class)).isEqualTo(new Rule(id,2,"FOOD",cityId,"RUB","5.00",null,"0.30"));
+        jdbc.update("UPDATE tariff_rules SET version=2,product_type=?,lower_bound=5.00,upper_bound=NULL,markup_rate=0.30 WHERE tariff_rule_id=?",DRY_FOOD.name(),id);
+        assertThat(read(mvc.perform(get("/tariffs/rules/"+id)).andExpect(status().isOk()).andReturn(),Rule.class)).isEqualTo(new Rule(id,2,DRY_FOOD,cityId,"RUB","5.00",null,"0.30"));
     }
 
     /**
@@ -209,7 +296,7 @@ class TariffApiDatabaseTest {
     void listsPreparedRule() throws Exception {
         UUID id=insertRule();
         RulesResponse response=read(mvc.perform(get("/tariffs/rules")).andExpect(status().isOk()).andReturn(),RulesResponse.class);
-        assertThat(response.items().stream().filter(rule -> rule.cityId().equals(cityId)).toList()).containsExactly(new Rule(id,1,"NON_FOOD",cityId,"RUB","0.00","500.00","0.20"));
+        assertThat(response.items().stream().filter(rule -> rule.cityId().equals(cityId)).toList()).containsExactly(new Rule(id,1,NON_FOOD,cityId,"RUB","0.00","500.00","0.20"));
     }
 
     /**
@@ -217,7 +304,7 @@ class TariffApiDatabaseTest {
      *
      * @return допустимые исходные условия правила
      */
-    private RuleRequest input() { return new RuleRequest("NON_FOOD",cityId,"RUB","0.00","500.00","0.20"); }
+    private RuleRequest input() { return new RuleRequest(NON_FOOD,cityId,"RUB","0.00","500.00","0.20"); }
     /**
      * Сохраняет через SQL правило версии 1 с новым UUID и возвращает этот идентификатор.
      *
@@ -225,7 +312,7 @@ class TariffApiDatabaseTest {
      */
     private UUID insertRule() {
         UUID id=UUID.randomUUID();
-        jdbc.update("INSERT INTO tariff_rules(tariff_rule_id,version,product_type,city_id,currency,lower_bound,upper_bound,markup_rate) VALUES(?,1,'NON_FOOD',?,'RUB',0.00,500.00,0.20)",id,cityId);
+        jdbc.update("INSERT INTO tariff_rules(tariff_rule_id,version,product_type,city_id,currency,lower_bound,upper_bound,markup_rate) VALUES(?,1,?,?,'RUB',0.00,500.00,0.20)",id,NON_FOOD.name(),cityId);
         return id;
     }
     /**
@@ -237,7 +324,7 @@ class TariffApiDatabaseTest {
      */
     private List<PersistedTariffRule> stored(UUID id) {
         return jdbc.query("SELECT * FROM tariff_rules WHERE tariff_rule_id=?",(row,number) -> new PersistedTariffRule(
-                row.getObject("tariff_rule_id",UUID.class),row.getLong("version"),row.getString("product_type"),row.getString("city_id"),
+                row.getObject("tariff_rule_id",UUID.class),row.getLong("version"),ProductType.valueOf(row.getString("product_type")),row.getString("city_id"),
                 row.getString("currency"),row.getBigDecimal("lower_bound"),row.getBigDecimal("upper_bound"),row.getBigDecimal("markup_rate")),id);
     }
     /**

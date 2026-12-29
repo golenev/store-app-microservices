@@ -33,7 +33,7 @@ class HttpContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -66,7 +66,7 @@ class HttpContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -102,7 +102,7 @@ class HttpContractTest {
                     "items": [
                       {
                         "stockItemId": "b4000000-0000-4000-8000-000000000001",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "shortName": "Мыло",
                         "quantity": 3,
                         "unitPrice": "120.00",
@@ -219,7 +219,7 @@ class HttpContractTest {
                   "items": [
                     {
                       "lineId": "L-1",
-                      "productId": "P-1",
+                      "productId": "b1000000-0000-4000-8000-000000000001",
                       "productType": "NON_FOOD",
                       "shortName": "Мыло",
                       "description": "Учебный товар",
@@ -248,7 +248,7 @@ class HttpContractTest {
                   "items": [
                     {
                       "lineId": "L-1",
-                      "productId": "P-1",
+                      "productId": "b1000000-0000-4000-8000-000000000001",
                       "productType": "NON_FOOD",
                       "shortName": "Мыло",
                       "description": "Учебный товар",
@@ -287,7 +287,7 @@ class HttpContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -297,7 +297,7 @@ class HttpContractTest {
                       },
                       {
                         "lineId": "L-2",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -336,7 +336,7 @@ class HttpContractTest {
                   "items": [
                     {
                       "stockItemId": "b4000000-0000-4000-8000-000000000001",
-                      "productId": "P-1",
+                      "productId": "b1000000-0000-4000-8000-000000000001",
                       "productType": "NON_FOOD",
                       "shortName": "Мыло",
                       "description": "Учебный товар",
@@ -362,7 +362,7 @@ class HttpContractTest {
                   "items": [
                     {
                       "stockItemId": "b4000000-0000-4000-8000-000000000001",
-                      "productId": "P-1",
+                      "productId": "b1000000-0000-4000-8000-000000000001",
                       "shortName": "Мыло",
                       "quantity": 3,
                       "unitPrice": "120.00",
@@ -405,7 +405,7 @@ class HttpContractTest {
                   "items": [
                     {
                       "stockItemId": "b4000000-0000-4000-8000-000000000001",
-                      "productId": "P-1",
+                      "productId": "b1000000-0000-4000-8000-000000000001",
                       "shortName": "Мыло",
                       "quantity": 3,
                       "unitPrice": "120.00",
@@ -506,7 +506,7 @@ class HttpContractTest {
                   "items": [
                     {
                       "stockItemId": "b4000000-0000-4000-8000-000000000001",
-                      "productId": "P-1",
+                      "productId": "b1000000-0000-4000-8000-000000000001",
                       "productType": "NON_FOOD",
                       "shortName": "Мыло",
                       "description": "Учебный товар",
@@ -530,7 +530,7 @@ class HttpContractTest {
                   "items": [
                     {
                       "stockItemId": "b4000000-0000-4000-8000-000000000001",
-                      "productId": "P-1",
+                      "productId": "b1000000-0000-4000-8000-000000000001",
                       "productType": "NON_FOOD",
                       "shortName": "Мыло",
                       "description": "Учебный товар",
@@ -619,7 +619,7 @@ class HttpContractTest {
                   "items": [
                     {
                       "lineId": "L-1",
-                      "productId": "P-1",
+                      "productId": "b1000000-0000-4000-8000-000000000001",
                       "productType": "NON_FOOD",
                       "shortName": "Мыло",
                       "description": "Учебный товар",
@@ -650,7 +650,7 @@ class HttpContractTest {
                   "items": [
                     {
                       "stockItemId": "b4000000-0000-4000-8000-000000000001",
-                      "productId": "P-1",
+                      "productId": "b1000000-0000-4000-8000-000000000001",
                       "shortName": "Мыло",
                       "quantity": 3,
                       "unitPrice": "120.00",
@@ -687,7 +687,7 @@ class HttpContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -697,7 +697,7 @@ class HttpContractTest {
                       },
                       {
                         "lineId": "L-2",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -735,7 +735,7 @@ class HttpContractTest {
                     "items": [
                       {
                         "lineId": "L-1",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -745,7 +745,7 @@ class HttpContractTest {
                       },
                       {
                         "lineId": "L-2",
-                        "productId": "P-1",
+                        "productId": "b1000000-0000-4000-8000-000000000001",
                         "productType": "NON_FOOD",
                         "shortName": "Мыло",
                         "description": "Учебный товар",
@@ -780,7 +780,7 @@ class HttpContractTest {
                   "items": [
                     {
                       "lineId": "L-1",
-                      "productId": "P-1",
+                      "productId": "b1000000-0000-4000-8000-000000000001",
                       "productType": "NON_FOOD",
                       "shortName": "Мыло",
                       "description": "Учебный товар",
@@ -793,6 +793,24 @@ class HttpContractTest {
                 """);
         delivery.putArray("items");
         assertFalse(schema("DeliveryResponse").validate(delivery).isEmpty());
+    }
+
+    /**
+     * Сверяет полный набор типов с JSON Schema и проверяет, что параметр расчёта наценки в OpenAPI
+     * ссылается на тот же перечень, что и строки поставки.
+     */
+    @Test
+    void quoteAndDeliveryShareProductTypes() throws Exception {
+        JsonNode definitions = read("schemas/shop-v1.schema.json").path("$defs");
+        ProductType[] types = JSON.treeToValue(definitions.at("/ProductType/enum"), ProductType[].class);
+        assertEquals(Set.of(ProductType.values()), Set.of(types));
+        assertEquals("#/$defs/ProductType", definitions.at("/DeliveryLine/properties/productType/$ref").asText());
+
+        JsonNode parameters = read("openapi.json").at("/paths/~1tariffs~1quote/get/parameters");
+        JsonNode type = StreamSupport.stream(parameters.spliterator(), false)
+                .filter(parameter -> parameter.path("name").asText().equals("productType"))
+                .findFirst().orElseThrow();
+        assertEquals("./schemas/shop-v1.schema.json#/$defs/ProductType", type.at("/schema/$ref").asText());
     }
 
     /** Для сохранённого OpenAPI проверяет версию и существование каждого определения по внешней ссылке. */
