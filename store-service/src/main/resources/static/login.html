@@ -4,18 +4,30 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/shop.css">
-<title>Вход не требуется</title>
+<title>Вход в учебный магазин</title>
+<script type="module" src="/login.js"></script>
 </head>
-<body>
-<nav aria-label="Навигация">
-<a href="/index.html">Главная</a>
-<a href="/products.html">Каталог и корзина</a>
-<a href="/send-to-kafka.html">Поставщик</a>
-</nav>
-<main class="panel wide">
-<h1>Вход не требуется</h1>
-<p>Магазин работает без авторизации. Откройте каталог и создайте свою корзину.</p>
-<a href="/products.html">Перейти в каталог</a>
+<body class="login-page">
+<main class="panel login-panel">
+    <div class="brand">
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="#0064cc"/>
+            <path d="M8 13h16l-1 11H9L8 13ZM12 14v-3a4 4 0 0 1 8 0v3" stroke="white" stroke-width="2" stroke-linejoin="round"/>
+        </svg>
+        Учебный магазин
+    </div>
+    <h1>Вход администратора</h1>
+    <p class="hint">Один вход для каталога, корзины и поставок.</p>
+    <form id="login" method="post" action="/auth/login">
+        <label>Логин
+            <input id="username" name="username" autocomplete="username" required maxlength="64" autofocus>
+        </label>
+        <label>Пароль
+            <input id="password" name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p id="login-error" role="alert" class="message error"></p>
+        <button id="sign-in" type="submit">Войти</button>
+    </form>
 </main>
 </body>
 </html>

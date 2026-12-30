@@ -1,6 +1,6 @@
 # Пирамида тестирования магазина
 
-[Как выбрать проверки](test-design.md) · [Таблицы по функциям](test-scenarios.md) · [Бизнес-правила](business-rules.md) · [CASES-01–34](../CASES.md#сценарии) · [Запуск](#запуск)
+[Как выбрать проверки](test-design.md) · [Таблицы по функциям](test-scenarios.md) · [Бизнес-правила](business-rules.md) · [CASES-01–38](../CASES.md#сценарии) · [Запуск](#запуск)
 
 Это указатель по исходникам. Номера В1, Т1, Н2 и другие ведут к строкам таблиц. Номера CASES относятся к поведению магазина, Allure ID к пяти сквозным тестам. Один метод с несколькими наборами данных даёт несколько запусков. Состав тестов и результаты прогона учитываем отдельно.
 
@@ -10,6 +10,10 @@
 2. В `StoreApiDatabaseTest.independentCartsCanEachHoldTheFullStock` читаем обе корзины из PostgreSQL. В каждой по пять кусков мыла, в продаже по-прежнему пять. После отказа версия корзины осталась прежней.
 
 Что увидит покупатель, когда товар закончится? В [Б4](test-scenarios.md#покупка-в-браузере) покупаем последние пять кабелей, открываем новую корзину в браузере и проверяем, что кнопка «В корзину» недоступна.
+
+## Вход администратора
+
+Для [сценариев входа](test-scenarios.md#вход-администратора) проверяем разные границы. В [ShopJwtTest](../shop-security/src/test/java/com/shop/security/ShopJwtTest.java) проверяем токены без сервисов. [StoreSecurityTest](../store-service/src/test/java/com/shop/store/pyramid/module/StoreSecurityTest.java), [WarehouseSecurityTest](../warehouse-service/src/test/java/com/shop/warehouse/pyramid/module/WarehouseSecurityTest.java) и [TariffSecurityTest](../tariffs-service/src/test/java/com/tariffs/pyramid/module/TariffSecurityTest.java) пропускают запросы через Spring Security. В `StoreApiDatabaseTest.keepsAdminOnRestart` хеш и блокировку читаем из PostgreSQL. В `DeliveryPricingHttpTest` проверяем токен в реальном HTTP-запросе WAREHOUSE.
 
 ## Unit / Pure Functions
 
@@ -66,7 +70,7 @@ STORE очищает данные сценариев в контейнере м�
 
 ## Структура автотестов на Kotlin
 
-Все пять сценариев начинают с поставки в Москву через браузер. Ожидаемые цены заданы по [начальным ставкам](business-rules.md#категории-и-наценки) для `NON_FOOD`. Тесты ждут появления товара в STORE по его UUID, поскольку `POSTED` означает завершение расчёта в WAREHOUSE и не гарантирует доставку прихода.
+Все пять сценариев начинают с `BrowserTest.loginTemplate`. [Страница входа](../e2e-tests/src/main/kotlin/org/golenev/ui/pages/LoginPage.kt) открывает защищённую главную и проводит вход через форму. Затем сценарии отправляют поставку в Москву через браузер. Ожидаемые цены заданы по [начальным ставкам](business-rules.md#категории-и-наценки) для `NON_FOOD`. Тесты ждут появления товара в STORE по его UUID, поскольку `POSTED` означает завершение расчёта в WAREHOUSE и не гарантирует доставку прихода.
 
 | Allure ID | Сценарий | Что подтверждает результат |
 | --- | --- | --- |
@@ -96,26 +100,26 @@ STORE очищает данные сценариев в контейнере м�
 Для отдельных функций, локальной проверки контрактов и компонентов без Docker можно выбрать нужную команду.
 
 ```shell
-mvn -pl store-service,tariffs-service,warehouse-service "-Dgroups=unit" clean test
+mvn -pl store-service,tariffs-service,warehouse-service -am "-Dgroups=unit" clean test
 npm --prefix ui-tests run test:unit
 mvn -pl contract-tests clean test
-mvn -pl store-service,tariffs-service,warehouse-service "-Dgroups=component" clean test
+mvn -pl store-service,tariffs-service,warehouse-service -am "-Dgroups=component" clean test
 ```
 
 Для проверки только HTTP-клиента WAREHOUSE не требуется Docker.
 
 ```shell
-mvn -pl warehouse-service "-Dtest=DeliveryPricingHttpTest" clean test
+mvn -pl warehouse-service -am "-Dtest=DeliveryPricingHttpTest" "-Dsurefire.failIfNoSpecifiedTests=false" clean test
 ```
 
 Для уровня Component-Integration или полного набора Java нужен работающий Docker. Выберите одну команду.
 
 ```shell
-mvn -pl store-service,tariffs-service,warehouse-service "-Dgroups=component-integration" clean test
+mvn -pl store-service,tariffs-service,warehouse-service -am "-Dgroups=component-integration" clean test
 mvn clean verify
 ```
 
-Для [согласованного запуска](../AGENTS.md#тесты) пяти E2E нужны JDK 21, Chrome и отдельный стенд с исходными тарифами. Из корня проекта в PowerShell выполните
+Для [согласованного запуска](../AGENTS.md#тесты) пяти E2E нужны JDK 21, Chrome и отдельный стенд с исходными тарифами. [Задайте ключ и пароль](../README.md#быстрый-запуск). В том же окне PowerShell из корня проекта выполните
 
 ```powershell
 docker compose up -d --build --wait

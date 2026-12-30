@@ -1178,6 +1178,8 @@
         "code": {
           "enum": [
             "VALIDATION_ERROR",
+            "UNAUTHORIZED",
+            "ACCESS_DENIED",
             "NOT_FOUND",
             "INSUFFICIENT_STOCK",
             "CART_VERSION_CONFLICT",

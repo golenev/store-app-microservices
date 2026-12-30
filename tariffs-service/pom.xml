@@ -13,6 +13,7 @@
         <java.version>21</java.version>
     </properties>
     <dependencies>
+        <dependency><groupId>com</groupId><artifactId>shop-security</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-validation</artifactId></dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

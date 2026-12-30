@@ -1,5 +1,6 @@
 package com.shop.warehouse.client;
 
+import com.shop.security.ShopJwt;
 import com.shop.warehouse.codec.DeliveryCodec;
 import com.shop.warehouse.dto.Line;
 import com.shop.warehouse.exception.DeliveryException;
@@ -21,6 +22,7 @@ import java.time.Duration;
 public class TariffClient {
     private final RestClient http;
     private final DeliveryCodec codec;
+    private final ShopJwt tokens;
 
     /**
      * Создаёт HTTP-клиент для заданного адреса TARIFFS. Ожидание подключения ограничивает одной секундой,
@@ -28,9 +30,12 @@ public class TariffClient {
      *
      * @param codec проверка событий поставок и преобразование сохранённых моделей
      * @param baseUrl базовый HTTP-адрес сервиса
+     * @param tokens выпуск краткосрочного токена WAREHOUSE для каждой строки независимо от входа администратора
      */
-    public TariffClient(DeliveryCodec codec, @Value("${tariffs.base-url:http://localhost:6790}") String baseUrl) {
+    public TariffClient(DeliveryCodec codec, @Value("${tariffs.base-url:http://localhost:6790}") String baseUrl,
+                        ShopJwt tokens) {
         this.codec = codec;
+        this.tokens = tokens;
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(1)).build());
         factory.setReadTimeout(Duration.ofSeconds(2));
@@ -52,7 +57,8 @@ public class TariffClient {
         try {
             String raw = http.get().uri(builder -> builder.path("/tariffs/quote")
                     .queryParam("productType", line.productType()).queryParam("purchasePrice", line.purchasePrice())
-                    .queryParam("currency", line.currency()).queryParam("cityId", cityId).build()).retrieve().body(String.class);
+                    .queryParam("currency", line.currency()).queryParam("cityId", cityId).build())
+                    .headers(headers -> headers.setBearerAuth(tokens.pricing())).retrieve().body(String.class);
             JsonNode result = codec.read(raw);
             if (!result.isObject() || result.size() != 3 || !result.path("markupRate").isTextual()
                     || !result.path("markupRate").textValue().matches(DeliveryCodec.RATE)

@@ -1,5 +1,6 @@
 package com.shop.warehouse.pyramid.http;
 
+import com.shop.security.ShopJwt;
 import com.shop.warehouse.model.ProductType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shop.warehouse.client.TariffClient;
@@ -31,6 +32,7 @@ import static org.mockito.Mockito.*;
 
 @Tag("component-integration")
 class DeliveryPricingHttpTest {
+    private final ShopJwt tokens = new ShopJwt(java.util.Base64.getEncoder().encodeToString(new byte[32]));
     /**
      * Component-Integration. Два товара закупили по 100 ₽. На первый запрос HTTP-сервер возвращает наценку
      * 20%, на второй 30%. Сверяем оба запроса, цены 120 и 130 ₽ и версии тарифов 1 и 2. С подменой клиента не
@@ -48,12 +50,14 @@ class DeliveryPricingHttpTest {
 
         var requests = new AtomicInteger();
         var queries = new ConcurrentLinkedQueue<String>();
+        var credentials = new ConcurrentLinkedQueue<String>();
         var ruleId = UUID.randomUUID();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/tariffs/quote", exchange -> {
             try (exchange) {
                 int version = requests.incrementAndGet();
                 queries.add(exchange.getRequestURI().getQuery());
+                credentials.add(exchange.getRequestHeaders().getFirst("Authorization"));
                 byte[] json = """
                         {"markupRate":"%s","tariffRuleId":"%s","tariffVersion":%d}
                         """.formatted(version == 1 ? "0.20" : "0.30", ruleId, version).getBytes(StandardCharsets.UTF_8);
@@ -64,13 +68,20 @@ class DeliveryPricingHttpTest {
         });
         server.start();
         try {
-            var client = new TariffClient(new DeliveryCodec(new ObjectMapper()), "http://127.0.0.1:" + server.getAddress().getPort());
+            var client = new TariffClient(new DeliveryCodec(new ObjectMapper()), "http://127.0.0.1:" + server.getAddress().getPort(), tokens);
             new DeliveryPricingService(deliveries, client).priceOne();
         } finally {
             server.stop(0);
         }
 
         assertThat(requests.get()).isEqualTo(2);
+        assertThat(credentials).hasSize(2);
+        for (String credential : credentials) {
+            assertThat(credential).startsWith("Bearer ");
+            var jwt = tokens.decoder().decode(credential.substring(7));
+            assertThat(jwt.getSubject()).isEqualTo("warehouse-service");
+            assertThat(jwt.getClaimAsStringList("roles")).containsExactly("PRICING");
+        }
         for (String query : queries) {
             assertThat(query.split("&")).containsExactlyInAnyOrder("cityId=MOSCOW", "productType=NON_FOOD",
                     "purchasePrice=100.00", "currency=RUB");
@@ -104,7 +115,7 @@ class DeliveryPricingHttpTest {
         });
         server.start();
         try {
-            var client = new TariffClient(new DeliveryCodec(new ObjectMapper()), "http://127.0.0.1:" + server.getAddress().getPort());
+            var client = new TariffClient(new DeliveryCodec(new ObjectMapper()), "http://127.0.0.1:" + server.getAddress().getPort(), tokens);
             assertThat(client.price(line, "MOSCOW").salePrice()).isEqualTo("110.06");
         } finally {
             server.stop(0);
@@ -137,7 +148,7 @@ class DeliveryPricingHttpTest {
         });
         server.start();
         try {
-            var client = new TariffClient(new DeliveryCodec(new ObjectMapper()), "http://127.0.0.1:" + server.getAddress().getPort());
+            var client = new TariffClient(new DeliveryCodec(new ObjectMapper()), "http://127.0.0.1:" + server.getAddress().getPort(), tokens);
             assertThatThrownBy(() -> client.price(line, "SPB"))
                     .isInstanceOfSatisfying(DeliveryException.class, error -> assertThat(error.code()).isEqualTo(code));
         } finally {

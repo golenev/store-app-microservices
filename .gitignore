@@ -1,5 +1,7 @@
 # Project exclude paths
 /target/
+/shop-security/target/
+/.env
 /e2e-tests/target/
 /cart-service/target/
 /store-service/target/

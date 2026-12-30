@@ -1,4 +1,4 @@
-import { api, element, productTypes, readState, writeState, loadStorePicker } from './ui-common.js';
+import { api, element, productTypes, readState, writeState, loadStorePicker, isDefinitiveRejection } from './ui-common.js';
 
 const picker = document.querySelector('#store-id');
 const message = document.querySelector('#message');
@@ -140,12 +140,13 @@ async function onSubmit() {
 }
 
 /** Repeats exactly the persisted submit; only definitive 4xx rejection permits discarding its unused key. */
+/** Повторяет исходные ключ и версию корзины. При отказе в доступе оставляет оба значения для следующего входа. */
 async function sendSubmission() {
     try {
         const accepted = await api(`${cartUrl()}/submit`, 'POST', { expectedCartVersion: record.operation.expectedCartVersion }, { 'Idempotency-Key': record.operation.key });
         save({ ...record, submission: accepted });
     } catch (failure) {
-        if (failure.status >= 400 && failure.status < 500) {
+        if (isDefinitiveRejection(failure.status)) {
             save({ ...record, operation: null });
             await load();
         }

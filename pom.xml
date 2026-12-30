@@ -12,6 +12,7 @@
     <version>0.0.1-SNAPSHOT</version>
     <packaging>pom</packaging>
     <modules>
+        <module>shop-security</module>
         <module>contract-tests</module>
         <module>store-service</module>
         <module>tariffs-service</module>

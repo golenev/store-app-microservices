@@ -23,6 +23,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.shop.store.entity.*;
 import com.shop.store.repository.jpa.*;
+import com.shop.store.service.AdminUsers;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import com.shop.store.service.GoodsReceiptService;
 import com.shop.store.service.CartService;
 import com.shop.store.service.SubmissionService;
@@ -80,6 +83,7 @@ class StoreApiDatabaseTest {
     @PersistenceContext private EntityManager entities;
     @Autowired private PlatformTransactionManager transactions;
     @Autowired private StoreScopeJpaRepository stores;
+    @Autowired private AdminUserRepository administrators;
     @Autowired private ReceiptJpaRepository receipts;
     @Autowired private InventoryJpaRepository stocks;
     @Autowired private CartJpaRepository carts;
@@ -98,6 +102,29 @@ class StoreApiDatabaseTest {
     private final String productId = UUID.randomUUID().toString();
     private UUID cartId;
     private UUID stockId;
+
+    /**
+     * Component-Integration. На чистой схеме запускаем создание администратора два раза с разными паролями.
+     * Проверяем через PostgreSQL, что хранится только первый хеш, а повторный запуск не снимает блокировку.
+     */
+    @Test
+    @DisplayName("При повторном запуске пароль и блокировка администратора сохраняются")
+    void keepsAdminOnRestart() {
+        var environment = new MockEnvironment().withProperty("SHOP_ADMIN_PASSWORD", "test-first-password");
+        var passwords = new BCryptPasswordEncoder(4);
+        var users = new AdminUsers(administrators, passwords, environment);
+        users.run(null);
+        var first = users.loadUserByUsername("admin");
+        assertThat(first.isEnabled()).isTrue();
+        assertThat(passwords.matches("test-first-password", first.getPassword())).isTrue();
+        writeDb(() -> entities.createNativeQuery("UPDATE admin_users SET enabled=false WHERE username='admin'").executeUpdate());
+        environment.setProperty("SHOP_ADMIN_PASSWORD", "test-next-password");
+        users.run(null);
+        var restarted = users.loadUserByUsername("admin");
+        assertThat(restarted.isEnabled()).isFalse();
+        assertThat(restarted.getPassword()).isEqualTo(first.getPassword());
+    }
+
     /**
      * В существующем московском магазине создаёт поставку и остаток 10 единиц по 120.00 через JPA.
      * Сценарии выполняются по очереди в отдельной БД класса. Конкурентные операции внутри теста
