@@ -4,10 +4,10 @@ import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.common.serialization.StringSerializer
 import org.golenev.config.Environment
 
-/** Конкретный отправитель из резервной копии с адресом брокера текущего E2E-окружения. */
+/** Отправляет сообщения в Kafka по адресу [Environment.KAFKA_BOOTSTRAP] со строковыми ключами и значениями. */
 class KafkaProducerImpl : AbstractKafkaProducer(createConfig()) {
     companion object {
-        /** Задаёт адрес изолированного брокера и строковые сериализаторы, как в исходном отправителе. */
+        /** Возвращает настройки подключения к брокеру и сериализации ключа и значения через [StringSerializer]. */
         private fun createConfig(): KafkaProps = KafkaProps(Environment.KAFKA_BOOTSTRAP).apply {
             put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer::class.java.name)
             put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer::class.java.name)

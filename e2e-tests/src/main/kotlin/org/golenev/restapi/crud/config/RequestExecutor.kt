@@ -5,7 +5,10 @@ import io.restassured.http.Method
 import io.restassured.response.Response
 import io.restassured.specification.RequestSpecification
 
-/** RequestExecutor нового CRUD-набора, перенесённый из golenev-xlsx-report-system/e2e-test. */
+/**
+ * Отправляет запросы GET, POST, PUT и DELETE к TARIFFS. DAO собирает адрес операции из [path] и UUID правила, если он нужен.
+ * После проверки HTTP-статуса возвращает исходный [Response], чтобы сценарий мог проверить заголовки и тело ответа.
+ */
 open class RequestExecutor<T : Any>(val path: String) : BaseSpecification() {
 
     /** Отправляет GET с заданной спецификацией, проверяет ожидаемый статус и возвращает исходный Response. */
@@ -38,7 +41,7 @@ open class RequestExecutor<T : Any>(val path: String) : BaseSpecification() {
     /** Создаёт свежую спецификацию Rest Assured без параметров предыдущих операций. */
     protected fun baseRequest(): RequestSpecification = RestAssured.given()
 
-    /** Отправляет PUT полной замены по тому же образцу, что POST; проверяет статус и возвращает исходный Response. */
+    /** Отправляет PUT для полной замены тарифного правила и возвращает исходный ответ после проверки статуса. */
     protected fun putRequest(url: String, requestSpecification: RequestSpecification, expectedStatus: Int = 200): Response {
         val response: Response = prepareForRequest(requestSpecification)
             .request(Method.PUT, baseUri + url)

@@ -5,7 +5,7 @@ import io.kotest.assertions.nondeterministic.eventuallyConfig
 import kotlinx.coroutines.runBlocking
 import kotlin.time.Duration.Companion.seconds
 
-/** Ограниченное ожидание состояния по образцу calculation-service-tests: до 45 секунд с интервалом 2 секунды. */
+/** Задаёт для [awaitPoll] предел ожидания в 45 секунд и интервал в 2 секунды между проверками. */
 private val positiveConfig = eventuallyConfig {
     duration = 45.seconds
     interval = 2.seconds

@@ -45,4 +45,8 @@ WAREHOUSE автоматически возобновляет расчёт це�
 
 ## Структура E2E
 
-Для E2E использовать образец `golenev-xlsx-report-system`: корень пакетов `org.golenev`, Exposed с `DbFactory`, `db<Сервис>Exec`, отдельными `Table`/`Dao`; Rest Assured с `BaseSpecification`, `RequestExecutor`, `ResponseValidator` и сервисными DAO. Каждую модель данных хранить в отдельном файле. Настройки Selenide — `ui/config/DriverConfig`, страницы — `ui/pages`, читаемый Allure listener и расширения `name` — `ui/allure`, как в образце. Общий жизненный цикл сценариев оформлять функциями с постфиксом `Template`.
+- В модуле `e2e-tests` использовать корневой пакет `org.golenev`. Каждую модель данных хранить в отдельном файле.
+- Для работы с БД через Exposed выбирать подключение в `DbFactory`, а транзакцию выполнять через `db<Сервис>Exec`. Описание таблицы хранить в `Table`, операции чтения и записи выносить в отдельный `Dao`.
+- Для HTTP-запросов использовать Rest Assured. В `BaseSpecification` задавать общие настройки, в `RequestExecutor` отправлять запросы, в `ResponseValidator` проверять ожидаемый HTTP-статус. Методы API группировать в DAO по сервисам. Бизнес-результат проверять в сценарии.
+- Настройки Selenide хранить в `ui/config/DriverConfig`, а классы страниц размещать в `ui/pages`. В `ui/allure` хранить обработчик `ReadableAllureSelenideListener` и расширения `name`, которые задают понятные имена элементов и коллекций для отчёта Allure.
+- Общие этапы жизненного цикла сценариев оформлять функциями с суффиксом `Template`, например `prepareCartTemplate` и `createRuleTemplate`.

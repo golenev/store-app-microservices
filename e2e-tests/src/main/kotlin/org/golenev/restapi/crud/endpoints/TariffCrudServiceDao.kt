@@ -7,7 +7,11 @@ import org.golenev.commondto.TariffRulesResponse
 import org.golenev.restapi.crud.config.Paths
 import org.golenev.restapi.crud.config.RequestExecutor
 
-/** CRUD TARIFFS по структуре ReportServiceDao: типизированные запросы, конкретные методы и исходные Response. */
+/**
+ * Создаёт, читает, полностью заменяет и удаляет тарифные правила через API TARIFFS.
+ * Для создания и замены принимает [RuleInput]. После проверки HTTP-статуса возвращает [Response]
+ * для операций с одним правилом, а список правил разбирает в [TariffRulesResponse].
+ */
 class TariffCrudServiceDao : RequestExecutor<Unit>(
     path = Paths.TARIFF_RULES.path,
 ) {

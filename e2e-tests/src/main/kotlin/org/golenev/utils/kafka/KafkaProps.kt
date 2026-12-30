@@ -3,7 +3,7 @@ package org.golenev.utils.kafka
 import org.apache.kafka.clients.producer.ProducerConfig
 import java.util.*
 
-/** Свойства producer из резервной копии без дополнительных настроек доставки. */
+/** Собирает адреса брокеров и параметры отправителя Kafka в [Properties] для создания клиента. */
 class KafkaProps(private val bootstrapServers: String) {
     private val properties = mutableMapOf<String, Any>()
 

@@ -8,7 +8,11 @@ import org.golenev.ui.allure.UiElementNameRegistry
 import org.openqa.selenium.chrome.ChromeOptions
 import java.io.File
 
-/** Конфигурация Selenide по образцу golenev-xlsx-report-system; значения адреса и артефактов задаёт изолированный запуск. */
+/**
+ * Настраивает Selenide для проверки магазина в Chrome без графического окна.
+ * Задаёт адрес магазина, параметры браузера и каталог снимков экрана, включает встроенный прокси
+ * и подключает [ReadableAllureSelenideListener] для записи действий на странице в отчёт Allure.
+ */
 class DriverConfig {
     /** Настраивает текущий последовательный UI-сценарий и устанавливает читаемый обработчик Allure. Мобильная эмуляция задаёт ширину 390 CSS-пикселей. */
     fun setup(baseUrl: String = org.golenev.config.Environment.STORE_URL, mobile: Boolean = false) {

@@ -7,7 +7,11 @@ import org.apache.kafka.clients.producer.ProducerRecord
 import org.golenev.utils.JsonUtils
 import org.slf4j.LoggerFactory
 
-/** Отправитель из резервной копии: общий mapper JsonUtils, вложение Allure, callback и flush для каждого сообщения. */
+/**
+ * Готовит сообщение для Kafka, прикладывает его к отчёту Allure и отправляет с заданным ключом.
+ * Для каждого сообщения открывает отдельный клиент, ждёт завершения отправки через `flush` и закрывает клиент.
+ * Ошибки сериализации и ошибки, полученные в обратном вызове отправки, записывает в журнал.
+ */
 abstract class AbstractKafkaProducer(private val config: KafkaProps) {
     private val logger = LoggerFactory.getLogger(AbstractKafkaProducer::class.java)
 

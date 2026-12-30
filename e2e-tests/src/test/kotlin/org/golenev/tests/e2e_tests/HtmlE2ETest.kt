@@ -42,7 +42,7 @@ class HtmlE2ETest {
     private val createdProductId = UUID.randomUUID().toString()
     private val scope: Scope = "S-1" to "MOSCOW"
 
-    /** Настраивает Selenide и читаемый Allure listener как в референсе. Тест создаёт собственные товары до проверок. */
+    /** Перед каждым сценарием настраивает Selenide, встроенный прокси и запись действий браузера в отчёт Allure. */
     @BeforeEach
     fun setUp() {
         DriverConfig().setup()

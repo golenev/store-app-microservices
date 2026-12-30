@@ -7,7 +7,11 @@ import io.restassured.http.ContentType
 import io.restassured.specification.RequestSpecification
 import org.golenev.utils.JsonUtils
 
-/** Подготовка Rest Assured по референсу: общий mapper JsonUtils, журналирование и вложения запросов/ответов. */
+/**
+ * Настраивает Rest Assured для запросов к сервису по адресу [baseUri].
+ * При создании задаёт общий обработчик JSON из [JsonUtils] и включает журналирование при ошибке проверки.
+ * При подготовке запроса подключает фильтр, который прикладывает запрос и ответ к отчёту Allure.
+ */
 open class BaseSpecification(protected val baseUri: String) {
     init {
         RestAssured.config = RestAssured.config().objectMapperConfig(

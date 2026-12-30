@@ -6,7 +6,12 @@ import org.apache.kafka.common.serialization.StringDeserializer
 import org.golenev.utils.JsonUtils
 import java.util.Properties
 
-/** Настройки локального наблюдателя на основе ConsumerKafkaConfig из KafkaConsumerImpl. Группа и запись offset не используются. */
+/**
+ * Задаёт адрес брокера, топик и способ разбора JSON для [ConsumerKafkaService].
+ * По умолчанию читатель начинает с конца каждой партиции. Положительное [awaitLastNPerPartition]
+ * позволяет захватить до указанного числа предыдущих сообщений из каждой партиции.
+ * Читатель работает без группы и не сохраняет смещения в Kafka.
+ */
 class ConsumerKafkaConfig(
     private val bootstrapServers: String,
     val awaitTopic: String,

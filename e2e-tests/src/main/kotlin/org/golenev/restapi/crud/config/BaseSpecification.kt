@@ -10,7 +10,11 @@ import io.restassured.http.ContentType
 import io.restassured.specification.RequestSpecification
 import org.golenev.config.Environment
 
-/** BaseSpecification нового CRUD-набора, перенесённый из golenev-xlsx-report-system/e2e-test. */
+/**
+ * Готовит JSON-запросы к API тарифных правил и прикладывает запросы и ответы к отчёту Allure.
+ * Если адрес не передан в конструктор, использует `PYRAMID_TARIFFS_URL` или [Environment.TARIFFS_URL] при отсутствии переменной.
+ * При создании настраивает в Rest Assured обработку дат через Jackson и журналирование при ошибке проверки.
+ */
 open class BaseSpecification(
     protected val baseUri: String = (System.getenv("PYRAMID_TARIFFS_URL") ?: Environment.TARIFFS_URL),
 ) {

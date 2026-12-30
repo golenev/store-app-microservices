@@ -5,7 +5,10 @@ import io.restassured.http.Method
 import io.restassured.response.Response
 import io.restassured.specification.RequestSpecification
 
-/** Отправляет конкретные HTTP-методы по референсу; тело, заголовки и ожидаемый статус задаёт сервисный DAO. */
+/**
+ * Отправляет HTTP-запросы к сервису по адресу [baseUri]. DAO задаёт путь, параметры и ожидаемый статус.
+ * Возвращает исходный ответ после проверки статуса. При несовпадении статуса проверка завершается ошибкой.
+ */
 open class RequestExecutor(baseUri: String) : BaseSpecification(baseUri) {
 
     /** Универсальный метод для отправки запросов, устраняющий дублирование кода. */

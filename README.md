@@ -60,7 +60,9 @@ Kotlin API и браузерные тесты запускаются на раб
 .\e2e-tests\gradlew.bat -p e2e-tests test
 ```
 
-На Linux: `bash e2e-tests/gradlew -p e2e-tests test`. Уровни тестирования и команды отдельных наборов — в [реестре проверок](docs/testing-pyramid.md).
+На Linux выполните `bash e2e-tests/gradlew -p e2e-tests test`.
+
+[Уровни тестирования и команды запуска](docs/testing-pyramid.md) · [Структура автотестов на Kotlin](docs/testing-pyramid.md#структура-автотестов-на-kotlin)
 
 ## Документация
 

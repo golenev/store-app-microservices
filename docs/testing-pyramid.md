@@ -94,7 +94,19 @@ UUID создаётся независимо для каждого сценар�
 
 В PostgreSQL-наборе Spring создаёт только datasource, JdbcTemplate, репозиторий, Validator и транзакционный сервис. Тест не оборачивается общей откатываемой транзакцией: последующий get проверяет результат уже завершённого вызова. Девять сценариев подтверждают перечисленные результаты; они не доказывают конкурентную безопасность или восстановление после рестарта.
 
-API-набор использует структуру golenev-xlsx-report-system/e2e-test: BaseSpecification, RequestExecutor<T>, ResponseValidator и TariffCrudServiceDao в org.golenev.restapi.crud. ResponseValidator перенесён непосредственно из референса; RequestExecutor дополнен PUT по образцу остальных методов. DAO принимает RuleInput и возвращает Response Rest Assured; тест разбирает TariffRule и ApiError через .as(...), список — через отдельный TariffRulesResponse. Проверки Kotest и шаги Allure явно находятся в сценариях. Общая подготовка — createRuleTemplate. Map, JsonNode, PyramidResponse и строковый диспетчер HTTP-методов удалены. Существующие DTO, старые DAO и защищённая обвязка не изменены. Подготовка и очистка данных выполняются только через HTTP, без прямого SQL.
+## Структура автотестов на Kotlin
+
+В модуле `e2e-tests` [сценарии](../e2e-tests/src/test/kotlin/org/golenev/tests) описывают исходные условия, действия и проверки. Общие этапы оформлены функциями с суффиксом `Template`. Например, в `TariffCrudApiTest` функция `prepareRuleTemplate` только собирает `RuleInput`, а `createRuleTemplate` отправляет POST и сохраняет UUID для удаления правила после теста.
+
+| Часть теста | Как устроена |
+| --- | --- |
+| Запросы к API | [TariffCrudServiceDao](../e2e-tests/src/main/kotlin/org/golenev/restapi/crud/endpoints/TariffCrudServiceDao.kt) задаёт путь и параметры операции. `BaseSpecification` настраивает Rest Assured, `RequestExecutor` отправляет запрос, `ResponseValidator` проверяет HTTP-статус. |
+| Проверки ответа | Сценарий разбирает ответ в `TariffRule` или `ApiError` и проверяет поля через Kotest в шагах Allure. Для списка правил DAO возвращает `TariffRulesResponse`. |
+| Работа с PostgreSQL | [DbFactory](../e2e-tests/src/main/kotlin/org/golenev/db/DbFactory.kt) выбирает подключение для транзакции Exposed. Например, `TariffRulesTable` описывает таблицу, а `TariffRulesDao` читает и изменяет строки через `dbTariffsExec`. |
+| Браузер | [DriverConfig](../e2e-tests/src/main/kotlin/org/golenev/ui/config/DriverConfig.kt) настраивает Selenide. Классы в `ui/pages` описывают действия на страницах. Обработчик событий и расширения `name` в `ui/allure` помогают показывать в отчёте действия с понятными именами элементов. |
+| Сообщения Kafka | [UiOrderKafkaE2ETest](../e2e-tests/src/test/kotlin/org/golenev/tests/e2e_tests/UiOrderKafkaE2ETest.kt) запускает чтение до первой поставки. После оформления тест находит событие `OrderSubmitted` по `submissionId` и сверяет его с данными заявки. |
+
+`TariffCrudApiTest` готовит данные, проверяет состояние и удаляет свои правила только через HTTP. [TariffCrudDatabaseApiTest](../e2e-tests/src/test/kotlin/org/golenev/tests/backend/whitebox/TariffCrudDatabaseApiTest.kt) дополнительно сверяет результат запроса с записями в PostgreSQL.
 
 ## Граница WireMock
 
@@ -162,7 +174,7 @@ docker compose up -d --build --wait
 
 ### Проверка после переработки API-набора, 8 октября 2026
 
-`ResponseValidator` нового CRUD-набора совпадает с исходником референса после исключения имени пакета и добавленного KDoc. `BaseSpecification` и `RequestExecutor` перенесены по тому же образцу; адрес адаптирован к TARIFFS и добавлен PUT для полной замены. Существующая обвязка защищённых E2E сохранена; новые транспортные классы расположены в `org.golenev.restapi.crud`. `PyramidResponse`, нетипизированные тела и вспомогательные обёртки проверки удалены. Все девять ID и бизнес-сценарии сохранены.
+Для API-тестов в `org.golenev.restapi.crud` настроили адрес TARIFFS, проверку ожидаемого HTTP-статуса и PUT для полной замены правила. Для тел запросов и ответов ввели модели Kotlin. Удалили `PyramidResponse`, разбор данных через `Map` и `JsonNode`, выбор HTTP-метода по строке и вспомогательные обёртки проверок. Сохранили все девять сценариев с их идентификаторами и прежние классы для E2E.
 
 Команда `.\e2e-tests\gradlew.bat -p e2e-tests --offline test --tests org.golenev.tests.backend.blackbox.TariffCrudApiTest` на JDK 21 — **9/9**, без ошибок и пропусков. Использовано работающее приложение `shop-runtime`, TARIFFS http://localhost:6790. Тесты удалили только собственные правила. Весь Kotlin-модуль скомпилирован; контрактные, Java-тесты и защищённые E2E повторно не запускались.
 
