@@ -8,10 +8,14 @@ import org.golenev.ui.allure.UiElementNameRegistry
 import org.openqa.selenium.chrome.ChromeOptions
 import java.io.File
 
-/** Конфигурация Selenide по образцу golenev-xlsx-report-system; значения адреса и артефактов задаёт изолированный запуск. */
+/**
+ * Настраивает Selenide для проверки магазина в Chrome без графического окна.
+ * Задаёт адрес магазина, параметры браузера и каталог снимков экрана, включает встроенный прокси
+ * и подключает [ReadableAllureSelenideListener] для записи действий на странице в отчёт Allure.
+ */
 class DriverConfig {
-    /** Настраивает текущий последовательный UI-сценарий и устанавливает читаемый обработчик Allure. Мобильная эмуляция задаёт ширину 390 CSS-пикселей. */
-    fun setup(baseUrl: String = org.golenev.config.Environment.STORE_URL, mobile: Boolean = false) {
+    /** Настраивает текущий последовательный UI-сценарий и устанавливает читаемый обработчик Allure. */
+    fun setup() {
         Configuration.browser = "chrome"
         Configuration.browserSize = "1280x900"
         Configuration.timeout = 30_000
@@ -20,24 +24,22 @@ class DriverConfig {
         Configuration.headless = true
         Configuration.screenshots = true
         Configuration.proxyEnabled = true
-        Configuration.baseUrl = baseUrl
+        Configuration.baseUrl = org.golenev.config.Environment.STORE_URL
         Configuration.reportsFolder = File(System.getenv("E2E_ALLURE_RESULTS") ?: "build/allure-results")
             .parentFile.resolve("browser-evidence").absolutePath
         UiElementNameRegistry.clear()
         SelenideLogger.removeListener<LogEventListener>("AllureSelenide")
         SelenideLogger.removeListener<LogEventListener>("ReadableAllureSelenide")
         SelenideLogger.addListener("ReadableAllureSelenide", ReadableAllureSelenideListener())
-        Configuration.browserCapabilities = getChromeOptions(mobile)
+        Configuration.browserCapabilities = getChromeOptions()
     }
 
     /** Формирует параметры собственного Chrome; бинарник и драйвер при необходимости передаются окружением запуска. */
-    fun getChromeOptions(mobile: Boolean): ChromeOptions {
+    private fun getChromeOptions(): ChromeOptions {
         val options = ChromeOptions().addArguments("--headless=new", "--window-size=1280,900", "--no-sandbox",
             "--disable-dev-shm-usage", "--disable-notifications", "--proxy-bypass-list=<-loopback>")
         System.getenv("E2E_CHROME_BINARY")?.let { options.setBinary(it) }
         System.getenv("E2E_CHROME_DRIVER")?.let { System.setProperty("webdriver.chrome.driver", it) }
-        if (mobile) options.setExperimentalOption("mobileEmulation", mapOf("deviceMetrics" to
-            mapOf("width" to 390, "height" to 844, "pixelRatio" to 1)))
         return options
     }
 }

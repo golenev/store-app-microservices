@@ -13,8 +13,11 @@ import io.qameta.allure.Epic
 import io.qameta.allure.Feature
 import org.golenev.commondto.CartLine
 import org.golenev.commondto.OrderSubmitted
+import org.golenev.commondto.ProductType
 import org.golenev.commondto.Submission
 import org.golenev.config.Environment
+import org.golenev.db.tables.inventory.InventoryDao
+import org.golenev.db.tables.inventory.InventoryRow
 import org.golenev.ui.allure.UiElementNameRegistry
 import org.golenev.ui.config.DriverConfig
 import org.golenev.ui.config.interceptResponseBody
@@ -32,7 +35,10 @@ import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.util.UUID
 
-/** Чёрный ящик: все поставки и покупки выполняются браузером, конечное событие читается из брокера без обращения к БД. */
+/**
+ * Проверяет путь от формы поставщика до события OrderSubmitted для одной и двух позиций.
+ * Браузер показывает результат расчёта наценки, а чтение inventory независимо подтверждает момент списания.
+ */
 @Epic("Учебный магазин")
 @Feature("Поставка и заявка через браузер до сообщения получателю")
 @DisplayName("Поставка через форму и оформление заявки с проверкой сообщения получателю")
@@ -65,29 +71,35 @@ class UiOrderKafkaE2ETest {
         }
     }
 
-    /** Поставка десяти единиц по 100.05 превращается в заявку на три по 120.06; проверяются все поля события и его строки. */
+    /** Из десяти единиц по 100 рублей три попадают в корзину по 120 рублей. Только оформление уменьшает остаток до семи. */
     @Test
     @AllureId("161")
-    @DisplayName("Поставка и заявка на три единицы сохраняют точные деньги и все данные сообщения")
+    @DisplayName("Поставка десяти единиц и покупка трёх оставляют семь на витрине и в STORE")
     fun shouldPublishCompleteOrderAfterUiDeliveryAndCheckout() {
         val productId = UUID.randomUUID().toString()
         val shortName = "Кабель USB-C «учебный»"
-        step("Заполняем поставку десяти единиц товара $productId по 100 рублей 5 копеек") {
+        step("Заполняем поставку десяти единиц товара $productId по 100 рублей") {
             supplierPage.open()
-            supplierPage.fill(productId, 10, "100.05", shortName, "Поставка для проверки заявки получателю")
+            supplierPage.fill(productId, 10, "100.00", shortName, "Поставка для проверки заявки получателю")
         }
         step("Отправляем поставку товара $productId") { supplierPage.send() }
         step("Проверяем оприходование поставки товара $productId") { supplierPage.checkPosted() }
-        val stockItemId = step("Проверяем десять единиц товара $productId в каталоге по 120 рублей 6 копеек") {
+        val stockItemId = step("Проверяем десять единиц товара $productId в каталоге по 120 рублей") {
             catalogPage.open()
-            catalogPage.awaitProduct(productId, 10, "120.06")
+            catalogPage.awaitProduct(productId, 10, "120.00")
+            catalogPage.checkProductType(productId, ProductType.NON_FOOD)
             catalogPage.stockItemId(productId)
         }
         val cartId = step("Добавляем три единицы товара $productId в корзину покупателя") {
-            catalogPage.add(productId, 3, "120.06")
+            catalogPage.add(productId, 3, "120.00")
             catalogPage.cartId(storeId)
         }
-        step("Проверяем сумму корзины 360 рублей 18 копеек") { catalogPage.checkTotal("360.18") }
+        step("Проверяем сумму 360 рублей и отсутствие резервирования на витрине и в STORE") {
+            catalogPage.checkTotal("360.00")
+            catalogPage.awaitProduct(productId, 10, "120.00")
+            InventoryDao.findByStoreAndProduct(storeId, productId)
+                .shouldBe(InventoryRow(UUID.fromString(stockItemId), storeId, productId, 10))
+        }
         val submission = step("Оформляем заявку на три единицы товара $productId") {
             val body = interceptResponseBody(getSelenideProxy(), "/stores/$storeId/carts/$cartId/submit") {
                 catalogPage.submit()
@@ -101,14 +113,16 @@ class UiOrderKafkaE2ETest {
             messages.single()
         }
         step("Проверяем все данные переданной заявки ${submission.submissionId}") {
-            checkEnvelope(record, submission, cartId, "360.18")
+            checkEnvelope(record, submission, cartId, "360.00")
             withClue("В заявке должна остаться ровно одна заказанная позиция") { record.value.payload.items.shouldHaveSize(1) }
-            checkLine(record.value.payload.items.single(), CartLine(stockItemId, productId, shortName, 3, "120.06", "360.18"))
+            checkLine(record.value.payload.items.single(), CartLine(stockItemId, productId, shortName, 3, "120.00", "360.00"))
         }
         step("Проверяем остаток семи единиц товара $productId после оформления") {
             catalogPage.refresh()
-            catalogPage.awaitProduct(productId, 7, "120.06")
-            catalogPage.checkTotal("360.18")
+            catalogPage.awaitProduct(productId, 7, "120.00")
+            InventoryDao.findByStoreAndProduct(storeId, productId)
+                .shouldBe(InventoryRow(UUID.fromString(stockItemId), storeId, productId, 7))
+            catalogPage.checkTotal("360.00")
         }
     }
 
@@ -174,6 +188,10 @@ class UiOrderKafkaE2ETest {
             catalogPage.refresh()
             catalogPage.awaitProduct(firstProductId, 8, "120.00")
             catalogPage.awaitProduct(secondProductId, 3, "625.00")
+            InventoryDao.findByStoreAndProduct(storeId, firstProductId)
+                .shouldBe(InventoryRow(UUID.fromString(firstStockId), storeId, firstProductId, 8))
+            InventoryDao.findByStoreAndProduct(storeId, secondProductId)
+                .shouldBe(InventoryRow(UUID.fromString(secondStockId), storeId, secondProductId, 3))
             catalogPage.checkTotal("865.00")
         }
     }

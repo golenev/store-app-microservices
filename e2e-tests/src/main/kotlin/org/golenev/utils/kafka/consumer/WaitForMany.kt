@@ -4,7 +4,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-/** Очереди по ключу из KafkaConsumerImpl сохраняют сообщение, даже если оно прочитано раньше вызова ожидания. */
+/**
+ * Хранит отдельную очередь сообщений для каждого ключа. Тест может вызвать [waitMany] после того,
+ * как читатель передал сообщение в [provide]. Полученные сообщения удаляются из очереди своего ключа.
+ */
 class WaitForMany<K : Any, V : Any> {
     private val map = ConcurrentHashMap<K, LinkedBlockingQueue<V>>()
 

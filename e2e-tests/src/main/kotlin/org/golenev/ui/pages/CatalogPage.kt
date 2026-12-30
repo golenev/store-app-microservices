@@ -1,16 +1,11 @@
 package org.golenev.ui.pages
 
-import com.codeborne.selenide.CollectionCondition.size
 import com.codeborne.selenide.Condition.*
 import com.codeborne.selenide.Selenide
 import com.codeborne.selenide.SelenideWait
 import com.codeborne.selenide.Selenide.`$`
 import com.codeborne.selenide.WebDriverRunner
-import io.kotest.assertions.withClue
-import io.kotest.matchers.booleans.shouldBeTrue
-import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
-import io.kotest.matchers.shouldBe
 import io.qameta.allure.Step
 import org.golenev.commondto.ProductType
 import org.golenev.ui.allure.name
@@ -18,20 +13,13 @@ import java.time.Duration
 
 /** Страница каталога и корзины хранит приватные CSS-локаторы. Сценарий вызывает действия и проверки, не получая DOM-элементы. */
 class CatalogPage {
-    /** Проверяет заданную ширину области отображения в CSS-пикселях, независимо от размера окна браузера. */
-    @Step("Проверяем ширину области отображения {expectedWidth}")
-    fun checkViewportWidth(expectedWidth: Int) {
-        (Selenide.executeJavaScript<Long>("return window.innerWidth").shouldNotBeNull()).shouldBe(expectedWidth.toLong())
-    }
     private val cards = Selenide.`$$`("[data-product-id]").name("Карточки товаров каталога")
     private val newCart = `$`("#new-cart").name("Начать новую корзину")
     private val refresh = `$`("#refresh").name("Обновить каталог и корзину")
     private val submit = `$`("#submit").name("Оформить заявку")
-    private val retry = `$`("#retry").name("Повторить исходное оформление")
-    private val storePicker = `$`("#store-id").name("Магазин покупателя")
-    private val message = `$`("#message").name("Сообщение покупателю")
     private val total = `$`("#cart-total").name("Серверная сумма корзины")
     private val cartItems = `$`("#cart-items").name("Состав корзины")
+    private val cartState = `$`("#cart-state").name("Состояние корзины")
     private val operation = `$`("#operation").name("Статус принятия и передачи заявки")
 
     /** Открывает каталог и ждёт готовность независимой корзины, созданной сервером. */
@@ -41,16 +29,27 @@ class CatalogPage {
         newCart.shouldBe(visible, enabled)
     }
 
-    /** Выбирает магазин на уже открытой странице и ждёт готовность относящейся к нему корзины. */
-    @Step("Выбираем магазин {storeId}")
-    fun selectStore(storeId: String) {
-        storePicker.shouldBe(visible, enabled).selectOptionByValue(storeId)
+    /** Открывает новую корзину в том же магазине и ждёт пустой состав и доступность управления. */
+    @Step("Начинаем новую покупку в том же магазине")
+    fun startNewCart() {
+        newCart.shouldBe(visible, enabled).click()
+        cartItems.shouldHave(exactText("Корзина пуста."))
+        cartState.shouldHave(text("Корзина открыта."))
         newCart.shouldBe(enabled)
+    }
+
+    /** Проверяет, что при нулевом остатке нельзя выбрать количество и положить товар [productId] в открытую корзину. */
+    @Step("Проверяем недоступность распроданного товара {productId}")
+    fun checkSoldOut(productId: String) {
+        val card = cards.findBy(attribute("data-product-id", productId))
+        card.find(".stock").shouldHave(exactText("Доступно: 0"))
+        card.find("input[name='quantity']").shouldBe(visible, disabled)
+        card.find("button[type='submit']").shouldBe(visible, disabled)
     }
 
     /** Задаёт количество через карточку продукта с нужным UUID и проверяет отображённую серверную позицию корзины. */
     @Step("Добавляем товар {productId} в корзину")
-    fun add(productId: String, quantity: Int, expectedUnitPrice: String = "120.00") {
+    fun add(productId: String, quantity: Int, expectedUnitPrice: String) {
         val card = cards.findBy(attribute("data-product-id", productId)).name("Карточка продукта $productId")
         val input = card.find("input[name='quantity']").name("Количество продукта $productId в своей корзине")
         val add = card.find("button[type='submit']").name("Положить продукт $productId в корзину")
@@ -101,12 +100,6 @@ class CatalogPage {
         submit.shouldBe(visible, enabled).click()
     }
 
-    /** Повторяет сохранённую UI операцию после неоднозначного ответа. Тест не создаёт новый ключ. */
-    @Step("Повторяем исходное оформление корзины")
-    fun retry() {
-        retry.shouldBe(visible, enabled).click()
-    }
-
     /** Обновляет каталог и корзину кнопкой приложения, сохраняя текущий пользовательский процесс. */
     @Step("Обновляем каталог и корзину")
     fun refresh() {
@@ -131,16 +124,10 @@ class CatalogPage {
         operation.shouldHave(text("Результат оформления неизвестен"))
     }
 
-    /** Проверяет доступность кнопки повторного оформления после неоднозначного инфраструктурного ответа. */
-    @Step("Проверяем доступность повторного оформления")
-    fun checkRetryAvailable() {
-        retry.shouldBe(visible, enabled)
-    }
-
-    /** Проверяет ожидаемое сообщение пользователю, не делая выводов о публикации по тексту ошибки. */
-    @Step("Проверяем сообщение об ошибке {expectedText}")
-    fun checkError(expectedText: String) {
-        message.shouldHave(text(expectedText))
+    /** Проверяет, что после повтора браузер показывает номер уже принятой заявки [submissionId]. */
+    @Step("Проверяем номер принятой заявки {submissionId}")
+    fun checkSubmissionId(submissionId: String) {
+        operation.shouldHave(text("Номер: $submissionId"))
     }
 
     /** Проверяет точную серверную сумму корзины. Вычисления денег с плавающей точкой в браузере не используются. */
@@ -149,38 +136,9 @@ class CatalogPage {
         total.shouldHave(exactText("Итого: $expectedAmount ₽"))
     }
 
-    /** Проверяет отображённый состав той же корзины. */
-    @Step("Проверяем состав корзины {expectedText}")
-    fun checkLine(expectedText: String) {
-        cartItems.shouldHave(text(expectedText))
-    }
-
-    /** Проверяет пустую корзину выбранного магазина, независимо от сохранённой корзины другого магазина. */
-    @Step("Проверяем пустую корзину")
-    fun checkEmpty() {
-        cartItems.shouldHave(exactText("Корзина пуста."))
-    }
-
-    /** Проверяет буквальное отображение недоверенных названия и описания, без исполняемых DOM-узлов. */
-    @Step("Проверяем буквальное отображение товара {productId}")
-    fun checkLiteralProduct(productId: String, expectedName: String, expectedDescription: String) {
-        val card = cards.findBy(attribute("data-product-id", productId)).name("Небезопасный текст продукта $productId")
-        card.find("h3").name("Название продукта $productId").shouldHave(exactText(expectedName))
-        card.find("p:not(.price):not(.stock)").name("Описание продукта $productId").shouldHave(exactText(expectedDescription))
-        card.findAll("img,script").name("Недопустимые исполняемые узлы продукта $productId").shouldHave(size(0))
-        val compromised = Selenide.executeJavaScript<Any>("return window.compromised")
-        withClue("Текст товара $productId не должен исполнять код") { compromised.shouldBeNull() }
-    }
-
     /** Читает сохранённый cartId нужного магазина для сопоставления операции UI с сервером и историей запросов. */
     @Step("Читаем идентификатор текущей корзины")
-    fun cartId(storeId: String = "S-1"): String {
+    fun cartId(storeId: String): String {
         return Selenide.executeJavaScript<String>("const raw=sessionStorage.getItem(arguments[0]); return raw ? JSON.parse(raw).cartId : null", "shop:v1:cart:$storeId").shouldNotBeNull()
-    }
-
-    /** Проверяет, что ширина документа после отрисовки помещается в мобильную область отображения. */
-    @Step("Проверяем отсутствие горизонтальной прокрутки")
-    fun checkFitsViewport() {
-        withClue("Horizontal overflow at ${WebDriverRunner.getWebDriver().manage().window().size}") { (Selenide.executeJavaScript<Boolean>("return document.documentElement.scrollWidth <= window.innerWidth").shouldNotBeNull()).shouldBeTrue() }
     }
 }

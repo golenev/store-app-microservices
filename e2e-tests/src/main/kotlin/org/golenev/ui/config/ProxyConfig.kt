@@ -1,85 +1,11 @@
 package org.golenev.ui.config
 
 import com.codeborne.selenide.proxy.SelenideProxyServer
-import io.netty.handler.codec.http.DefaultFullHttpResponse
-import io.netty.handler.codec.http.HttpResponseStatus
-import io.netty.handler.codec.http.HttpUtil
-import io.netty.handler.codec.http.HttpVersion
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.*
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
-
-/**
- * Отклоняет первый POST по [endpoint] ответом 503 до передачи в сервис; последующие запросы пропускает.
- * Фильтр устанавливается на открытом прокси Selenide и возвращает уникальное имя для удаления в AfterEach.
- * Атомарный признак обеспечивает один отказ даже при нескольких запросах из браузера.
- * Пустой ответ содержит Content-Length: 0, поэтому клиент сразу завершает чтение тела,
- * не дожидаясь закрытия соединения или собственного сетевого тайм-аута.
- * BrowserUp добавляет фильтры запросов в начало цепочки: последний зарегистрированный выполняется первым.
- * Поэтому фильтр отказа устанавливают до interceptSubmissionKeys и interceptRequestBody,
- * чтобы наблюдатели увидели исходный запрос перед его отклонением. Повтор приложения проходит
- * через тот же зарегистрированный фильтр без нового отказа. В середине сценария фильтр не удаляется.
- */
-fun rejectNextRequest(proxyServer: SelenideProxyServer, endpoint: String): String {
-    val filterName = UUID.randomUUID().toString()
-    val reject = AtomicBoolean(true)
-    proxyServer.addRequestFilter(filterName) { request, _, info ->
-        if (info.url.endsWith(endpoint) && request.method().name() == "POST" && reject.compareAndSet(true, false)) {
-            DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.SERVICE_UNAVAILABLE).also {
-                HttpUtil.setContentLength(it, 0)
-            }
-        } else null
-    }
-    return filterName
-}
-
-/**
- * Подменяет статус и тело первого ответа на POST по [endpoint], сохраняя передачу исходного запроса в сервис.
- * [status] и [responseBody] задают ответ, который увидит браузер после завершения серверной операции.
- * Следующие ответы пропускаются без изменений: повтор может получить действительный результат.
- * Возвращает уникальное имя фильтра; тест сохраняет его и удаляет в AfterEach даже после падения.
- * Признак подмены атомарен, обработчик выполняется в потоке прокси и не содержит тестовых проверок.
- */
-fun replaceNextResponseStatus(
-    proxyServer: SelenideProxyServer,
-    endpoint: String,
-    status: Int,
-    responseBody: String,
-): String {
-    val filterName = UUID.randomUUID().toString()
-    val replace = AtomicBoolean(true)
-    proxyServer.addResponseFilter(filterName) { response, contents, info ->
-        if (info.url.endsWith(endpoint) && info.originalRequest.method().name() == "POST" && replace.compareAndSet(true, false)) {
-            response.setStatus(HttpResponseStatus.valueOf(status))
-            contents.textContents = responseBody
-        }
-    }
-    return filterName
-}
-
-/**
- * Наблюдает запросы страниц во время [run] и возвращает снимок пар «путь запроса — заголовок Authorization».
- * Отсутствующий заголовок сохраняется как null, запросы проходят без изменений.
- * Потокобезопасный список принимает события прокси; действие должно дождаться загрузки страниц.
- * Временный фильтр снимается в finally, включая падение действия. Авторизацию и допустимость путей проверяет тест.
- */
-fun interceptPageRequests(proxyServer: SelenideProxyServer, run: () -> Unit): List<Pair<String, String?>> {
-    val requests = CopyOnWriteArrayList<Pair<String, String?>>()
-    val filterName = UUID.randomUUID().toString()
-    proxyServer.addRequestFilter(filterName) { request, _, info ->
-        requests += java.net.URI(info.url).path to request.headers().get("Authorization")
-        null
-    }
-    return try {
-        run()
-        requests.toList()
-    } finally {
-        proxyServer.removeRequestFilter(filterName)
-    }
-}
 
 /**
  * Собирает значения Idempotency-Key всех POST-запросов к указанному пути во время действия.

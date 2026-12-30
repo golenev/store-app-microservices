@@ -1,6 +1,5 @@
 package org.golenev.ui.pages
 
-import com.codeborne.selenide.CollectionCondition.size
 import com.codeborne.selenide.Condition.*
 import com.codeborne.selenide.Selenide
 import com.codeborne.selenide.Selenide.`$`
@@ -17,7 +16,6 @@ class SupplierPage {
     private val product = form.find("[name='productId']").name("Код продукта поставки")
     private val generate = form.find("#generate-product-id").name("Сгенерировать UUID")
     private val type = form.find("[name='type']").name("Тип товара")
-    private val message = `$`("#message").name("Сообщение поставщику")
     private val productName = form.find("[name='shortName']").name("Название товара поставки")
     private val description = form.find("[name='description']").name("Описание товара поставки")
     private val quantity = form.find("[name='quantity']").name("Количество поставки")
@@ -43,30 +41,6 @@ class SupplierPage {
         submit.shouldBe(enabled)
     }
 
-    /** Проверяет число типов и соответствие каждого кода API названию в форме. */
-    @Step("Проверяем полный список типов товаров")
-    fun checkProductTypes() {
-        type.findAll("option").shouldHave(size(ProductType.entries.size))
-        for (item in ProductType.entries) {
-            type.find("option[value='${item.name}']").shouldHave(exactText(item.label))
-        }
-    }
-
-    /** Запрашивает новый код кнопкой формы и возвращает заполненное браузером значение. */
-    @Step("Генерируем UUID для нового товара")
-    fun generateProductId(): String {
-        generate.shouldBe(visible, enabled).click()
-        return requireNotNull(product.value)
-    }
-
-    /** Проверяет, что после отказа в отправке некорректного кода форму можно исправить. */
-    @Step("Проверяем подсказку о формате UUID и возможность исправить код")
-    fun checkInvalidProductId() {
-        message.shouldBe(visible).shouldHave(text("Код продукта должен быть UUID"))
-        product.shouldBe(enabled)
-        generate.shouldBe(enabled)
-    }
-
     /** Вводит код вручную и заполняет остальные поля для поставки сопутствующих товаров. */
     @Step("Заполняем товар {productId}, количество {count}, закупочная цена {purchasePrice}")
     fun fill(productId: String, count: Int, purchasePrice: String, shortName: String, details: String) {
@@ -76,7 +50,7 @@ class SupplierPage {
 
     /** Выбирает тип по коду API и заполняет данные позиции, сохраняя введённый или сгенерированный UUID. */
     @Step("Выбираем тип {productType}, вводим название, описание, количество и закупочную цену")
-    fun fillDetails(productType: ProductType, count: Int, purchasePrice: String, shortName: String, details: String) {
+    private fun fillDetails(productType: ProductType, count: Int, purchasePrice: String, shortName: String, details: String) {
         type.shouldBe(enabled).selectOptionByValue(productType.name)
         type.shouldHave(value(productType.name))
         productName.setValue(shortName).shouldHave(value(shortName))
@@ -89,19 +63,6 @@ class SupplierPage {
     @Step("Отправляем заполненную поставку")
     fun send() {
         submit.shouldBe(visible, enabled).click()
-    }
-
-    /** Перезагружает ту же вкладку, чтобы приложение повторило сохранённое событие поставки. */
-    @Step("Перезагружаем страницу с сохранённой операцией")
-    fun reload() {
-        Selenide.refresh()
-    }
-
-    /** Проверяет неизвестный результат отправки перед перезагрузкой сохранённой операции поставщика. */
-    @Step("Проверяем сообщение о неизвестном результате операции")
-    fun checkUnknownOutcome() {
-        result.shouldHave(text("Результат отправки неизвестен"))
-        generate.shouldBe(disabled)
     }
 
     /** Ждёт настоящее состояние POSTED в WAREHOUSE после повтора. Приход в STORE проверяется отдельно. */

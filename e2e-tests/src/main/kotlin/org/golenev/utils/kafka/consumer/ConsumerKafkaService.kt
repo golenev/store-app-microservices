@@ -13,10 +13,10 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
- * Адаптация ConsumerKafkaService и WaitForMany из проекта KafkaConsumerImpl.
- * Читает через assign без группы и commit, сохраняя сообщения по бизнес-ключу.
- * start возвращается после фиксации позиции: событие быстрого оформления не теряется.
- * Ошибка чтения или JSON передаётся тесту, а не превращается в молчаливый пропуск.
+ * Читает сообщения Kafka в фоновом потоке. Для каждого сообщения [keySelector] определяет ключ очереди.
+ * Если ключ равен `null`, читатель пропускает сообщение. Партиции назначаются через `assign` без группы и записи смещений в Kafka.
+ * [start] ждёт установки начальных позиций чтения. После этого тест может выполнять действие, которое создаст событие.
+ * [waitForKeyList] возвращает сообщения для выбранного ключа и передаёт тесту ошибки чтения или разбора JSON.
  */
 class ConsumerKafkaService<T : Any>(
     private val cfg: ConsumerKafkaConfig,
@@ -114,6 +114,6 @@ class ConsumerKafkaService<T : Any>(
     }
 }
 
-/** Создаёт типизированный наблюдатель с явным селектором бизнес-ключа, как runService в KafkaConsumerImpl. */
+/** Создаёт читателя сообщений типа [T] с функцией выбора ключа [keySelector]. Чтение начинается при вызове [ConsumerKafkaService.start]. */
 inline fun <reified T : Any> runService(cfg: ConsumerKafkaConfig, noinline keySelector: (T) -> String?): ConsumerKafkaService<T> =
     ConsumerKafkaService(cfg, T::class.java, keySelector)

@@ -1,39 +1,22 @@
 package org.golenev.db.tables.inventory
 
 import org.golenev.db.dbStoreExec
+import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.selectAll
 
 /** Явные запросы Inventory через Exposed; DAO возвращает данные без проверок тестовых инвариантов. */
 object InventoryDao {
-
-
-    /** Читает все позиции по storeId из одного снимка STORE; пустой результат возвращается списком. */
-    fun findByStoreId(storeId: String): List<InventoryRow> {
-        return dbStoreExec {
-            InventoryTable.selectAll().where { InventoryTable.storeId eq storeId }.map {
-                InventoryRow(
-                    stockItemId = it[InventoryTable.stockItemId],
-                    storeId = it[InventoryTable.storeId],
-                    productId = it[InventoryTable.productId],
-                    availableQuantity = it[InventoryTable.availableQuantity]
-                )
-            }
+    /** Читает остаток товара [productId] в магазине [storeId] в отдельной транзакции. При отсутствии позиции возвращает null. */
+    fun findByStoreAndProduct(storeId: String, productId: String): InventoryRow? = dbStoreExec {
+        InventoryTable.selectAll().where {
+            (InventoryTable.storeId eq storeId) and (InventoryTable.productId eq productId)
+        }.singleOrNull()?.let { row ->
+            InventoryRow(
+                stockItemId = row[InventoryTable.stockItemId],
+                storeId = row[InventoryTable.storeId],
+                productId = row[InventoryTable.productId],
+                availableQuantity = row[InventoryTable.availableQuantity]
+            )
         }
     }
-
-    /** Читает все позиции по productId из одного снимка STORE; пустой результат возвращается списком. */
-    fun findByProductId(productId: String): List<InventoryRow> {
-        return dbStoreExec {
-            InventoryTable.selectAll().where { InventoryTable.productId eq productId }.map {
-                InventoryRow(
-                    stockItemId = it[InventoryTable.stockItemId],
-                    storeId = it[InventoryTable.storeId],
-                    productId = it[InventoryTable.productId],
-                    availableQuantity = it[InventoryTable.availableQuantity]
-                )
-            }
-        }
-    }
-
-
 }
