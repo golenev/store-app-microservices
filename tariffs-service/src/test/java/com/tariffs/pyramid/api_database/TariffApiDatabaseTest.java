@@ -31,9 +31,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
- * Проверяет создание, чтение, замену и удаление правил через контроллеры TARIFFS и отдельный PostgreSQL в
- * контейнере. MockMvc обрабатывает запросы без сетевого HTTP-сервера; схема создаётся миграциями сервиса.
- * Подготовка SQL сохраняется до запроса. Для расчёта наценки используется настоящий сервис выбора правила.
+ * Создаём, меняем и удаляем тарифы через API, затем сверяем ответы с записями в PostgreSQL. Отдельно
+ * проверяем, как SQL выбирает ставку по городу, категории и цене. MockMvc передаёт запросы контроллерам без
+ * сетевого порта. Базу в контейнере готовят те же миграции, что и в приложении.
  */
 @Tag("component-integration") @Testcontainers @WebAppConfiguration @SpringJUnitConfig(TariffApiDatabaseConfig.class)
 class TariffApiDatabaseTest {
@@ -55,13 +55,12 @@ class TariffApiDatabaseTest {
     @AfterEach void cleanup() { jdbc.update("DELETE FROM tariff_rules WHERE city_id=?",cityId); }
 
     /**
-     * Запрашивает одну и ту же позицию в двух городах после применения миграций. Проверяет наценку
-     * каждого ценового диапазона и версию правила, включая перенесённые правила бакалеи.
-     * Component-Integration (PostgreSQL в контейнере). Запускаем миграции. Для NON_FOOD в Москве ждём 20% при
-     * 499,99 ₽ и 25% при 500 ₽. Включим верхнюю границу в SQL и на 500 ₽ получим конфликт.
+     * Component-Integration (PostgreSQL в контейнере). После миграций сверяем ставки и версии для каждой
+     * категории в Москве и Петербурге. Например, в Москве за NON_FOOD по 499,99 ₽ наценка 20%, а по 500 ₽ уже
+     * 25%. Если SQL включит 500 ₽ в оба диапазона, магазин получит конфликт.
      *
      * @param type категория товара
-     * @param price закупочная цена внутри первого диапазона или на нижней границе следующего
+     * @param price закупочная цена, по которой сервис выбирает диапазон
      * @param moscowRate ожидаемая доля наценки в Москве
      * @param spbRate ожидаемая доля наценки в Санкт-Петербурге
      */
@@ -110,13 +109,12 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * Для одной и той же позиции запрашивает наценку до и после изменения правила в PostgreSQL.
-     * Следующий запрос должен увидеть новую ставку и версию, а после удаления правила вернуть 404.
-     * Component-Integration (PostgreSQL в контейнере). После PUT меняем ставку с 30% на 40% прямо в таблице.
-     * Если GET берёт ставку из кеша, который обновляет только PUT, он вернёт 30% вместо 40%.
+     * Component-Integration (PostgreSQL в контейнере). Меняем наценку с 20% на 30% через API, затем на 40%
+     * прямо в таблице. Один и тот же запрос должен вернуть все три ставки по очереди, а после удаления правила
+     * дать 404. Если сервис обновляет кеш только при вызове API, он пропустит ставку 40%.
      */
     @Test
-    @DisplayName("При повторном запросе тарифа видны изменения и удаление правила")
+    @DisplayName("Запрос наценки учитывает изменение и удаление правила")
     void quotesCurrentRuleOnEveryRequest() throws Exception {
         UUID id = insertRule();
         var quote = get("/tariffs/quote")
@@ -152,9 +150,10 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * Н2. Component-Integration (PostgreSQL в контейнере). Задаём 20% от 0 до 500 ₽ и 30% от 50 до 150 ₽. При 100 ₽
-     * SQL должен вернуть обе строки, а API дать 409. Замена LIMIT 2 на LIMIT 1 даст 200. Заглушка с двумя строками
-     * этого не заметит.
+     * Н2. Component-Integration (PostgreSQL в контейнере). Для одного товара в одном городе задаём наценку 20%
+     * от 0 до 500 ₽ и 30% от 50 до 150 ₽. При закупке за 100 ₽ SQL должен найти обе строки, а API вернуть 409.
+     * Если заменить LIMIT 2 на LIMIT 1, сервис вернёт 200 и одну ставку. Заглушка с двумя строками этого не
+     * заметит.
      */
     @Test
     void detectsOverlappingRangesInDatabase() throws Exception {
@@ -169,12 +168,11 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * TAR-CRUD-001-API-DB. Отправляет POST с допустимыми условиями. Проверяет все поля созданного правила, его
-     * адрес в {@code Location} и сохранённые колонки независимым SQL-запросом.
-     * Component-Integration (PostgreSQL в контейнере). После POST читаем запись по выданному UUID. Ответ 201 может
-     * повторить данные запроса, даже если в таблице потерялась граница 500 ₽.
+     * TAR-CRUD-001-API-DB. Component-Integration (PostgreSQL в контейнере). Создаём правило со ставкой 20% для
+     * цен от 0 до 500 ₽. По номеру из ответа 201 читаем запись через SQL и API. Так заметим, если в ответе есть
+     * верхняя граница, а в таблице её нет.
      */
-    @Test @DisplayName("TAR-CRUD-001-API-DB: создание сохраняет все колонки версии 1")
+    @Test @DisplayName("TAR-CRUD-001-API-DB: Новое правило сохраняется с версией 1 и ставкой 20%")
     void createsRule() throws Exception {
         RuleRequest request=input();
         var response=mvc.perform(post("/tariffs/rules").contentType("application/json").content(mapper.writeValueAsString(request))).andExpect(status().isCreated()).andReturn();
@@ -187,12 +185,11 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * TAR-CRUD-002-API-DB. Через SQL сохраняет все восемь колонок правила. GET должен вернуть те же условия и
-     * версию.
-     * Component-Integration (PostgreSQL в контейнере). Заполняем все восемь колонок напрямую. Если при чтении
-     * перепутаны границы 0 и 500 ₽, это видно в ответе GET.
+     * TAR-CRUD-002-API-DB. Component-Integration (PostgreSQL в контейнере). Записываем правило версии 1 прямо в
+     * таблицу и запрашиваем его по UUID. По исходным значениям сверяем все восемь полей ответа. Так обнаружим,
+     * например, если при чтении перепутаны границы диапазона.
      */
-    @Test @DisplayName("TAR-CRUD-002-API-DB: подготовленная строка читается через контроллер")
+    @Test @DisplayName("TAR-CRUD-002-API-DB: По номеру тарифа магазин получает те же условия, что записаны в базе")
     void readsRule() throws Exception {
         UUID id=insertRule();
         Rule actual=read(mvc.perform(get("/tariffs/rules/"+id)).andExpect(status().isOk()).andReturn(),Rule.class);
@@ -200,12 +197,11 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * TAR-CRUD-003-API-DB. Через PUT заменяет подготовленное правило, меняя тип товара, границы и наценку.
-     * Проверяет ответ и сохранённые колонки; верхняя граница должна стать {@code null}.
-     * Component-Integration (PostgreSQL в контейнере). Читаем строку после PUT. Проверяем, что прежняя граница 500
-     * ₽ стала NULL, а версия выросла с 1 до 2 под тем же UUID.
+     * TAR-CRUD-003-API-DB. Component-Integration (PostgreSQL в контейнере). Меняем категорию и ставку, задаём
+     * нижнюю границу 5 ₽ и снимаем верхнюю. Проверяем, что под прежним UUID сохранилась версия 2, а вместо
+     * старого предела 500 ₽ в таблице стоит NULL.
      */
-    @Test @DisplayName("TAR-CRUD-003-API-DB: замена фиксирует новые условия и версию 2")
+    @Test @DisplayName("TAR-CRUD-003-API-DB: Новая версия тарифа сохраняется без верхней границы цены")
     void replacesRule() throws Exception {
         UUID id=insertRule(); RuleRequest replacement=new RuleRequest(DRY_FOOD,cityId,"RUB","5.00",null,"0.30");
         Rule actual=read(mvc.perform(put("/tariffs/rules/"+id).contentType("application/json").content(mapper.writeValueAsString(replacement))).andExpect(status().isOk()).andReturn(),Rule.class);
@@ -216,12 +212,11 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * TAR-CRUD-004-API-DB. Удаляет подготовленное правило через DELETE. Проверяет отсутствие строки
-     * независимым SQL-запросом и ошибку последующего GET.
-     * Component-Integration (PostgreSQL в контейнере). После DELETE ищем строку напрямую. Так различаем физическое
-     * удаление и случай, когда GET просто перестал показывать правило.
+     * TAR-CRUD-004-API-DB. Component-Integration (PostgreSQL в контейнере). Удаляем тариф и запрашиваем его
+     * повторно. Ответы 204 и 404 сверяем с таблицей. Если сервис только скрыл тариф из выдачи, SQL всё ещё
+     * найдёт запись.
      */
-    @Test @DisplayName("TAR-CRUD-004-API-DB: удаление убирает строку и делает правило недоступным")
+    @Test @DisplayName("TAR-CRUD-004-API-DB: После удаления тарифа в базе нет записи, а API возвращает 404")
     void deletesRule() throws Exception {
         UUID id=insertRule();
         mvc.perform(delete("/tariffs/rules/"+id)).andExpect(status().isNoContent()); assertThat(stored(id)).isEmpty();
@@ -229,12 +224,11 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * TAR-CRUD-006-API-DB. Для отсутствующего UUID отправляет допустимую замену через PUT. Проверяет {@code
-     * NOT_FOUND} и отсутствие новой строки после отказа.
-     * Component-Integration (PostgreSQL в контейнере). Оставляем соседнее правило и меняем неизвестный UUID. Если
-     * SELECT FOR UPDATE пропустит условие по UUID, найдём изменённого соседа.
+     * TAR-CRUD-006-API-DB. Component-Integration (PostgreSQL в контейнере). Пытаемся изменить правило по
+     * неизвестному UUID. Ждём 404. Сверяем таблицу до и после запроса, чтобы заметить и создание новой строки,
+     * и случайное изменение существующего тарифа.
      */
-    @Test @DisplayName("TAR-CRUD-006-API-DB: замена отсутствующего правила отклоняется без создания строки")
+    @Test @DisplayName("TAR-CRUD-006-API-DB: Попытка заменить неизвестное правило не меняет другие тарифы")
     void rejectsMissingUpdate() throws Exception {
         UUID neighbor = insertRule();
         var before = stored(neighbor);
@@ -246,12 +240,11 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * TAR-CRUD-007-API-DB. Для отсутствующего UUID отправляет DELETE. Проверяет {@code NOT_FOUND}; строка с
-     * этим UUID не появляется.
-     * Component-Integration (PostgreSQL в контейнере). Оставляем соседнее правило. При DELETE по неизвестному UUID
-     * ждём 404 и проверяем, что сосед цел. Заглушка не выполняет DELETE.
+     * TAR-CRUD-007-API-DB. Component-Integration (PostgreSQL в контейнере). Удаляем тариф по неизвестному UUID.
+     * В базе есть другое правило. Если в условии DELETE допущена ошибка, оно может исчезнуть. После ответа 404
+     * сверяем все его поля.
      */
-    @Test @DisplayName("TAR-CRUD-007-API-DB: удаление отсутствующего правила отклоняется без создания строки")
+    @Test @DisplayName("TAR-CRUD-007-API-DB: При удалении по неизвестному номеру остальные тарифы сохраняются")
     void rejectsMissingDelete() throws Exception {
         UUID neighbor = insertRule();
         var before = stored(neighbor);
@@ -262,12 +255,11 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * TAR-CRUD-009-API-DB. Пытается заменить существующее правило через PUT с равными границами. Проверяет
-     * {@code VALIDATION_ERROR}; SQL и GET должны вернуть все прежние поля и версию.
-     * Component-Integration (PostgreSQL в контейнере). Пытаемся заменить диапазон 0–500 ₽ на 100–100 ₽. После 400
-     * сверяем все поля и версию 1. Так заметим запись до отказа.
+     * TAR-CRUD-009-API-DB. Component-Integration (PostgreSQL в контейнере). Вместо диапазона от 0 до 500 ₽
+     * указываем две одинаковые границы по 100 ₽. После отказа читаем правило через SQL и API. Все поля и версия
+     * 1 должны остаться прежними.
      */
-    @Test @DisplayName("TAR-CRUD-009-API-DB: отказ замены сохраняет все исходные колонки")
+    @Test @DisplayName("TAR-CRUD-009-API-DB: После отказа у тарифа остаются прежние условия и версия")
     void rejectsInvalidUpdate() throws Exception {
         UUID id=insertRule(); RuleRequest invalid=new RuleRequest(NON_FOOD,cityId,"RUB","100.00","100.00","0.20");
         mvc.perform(put("/tariffs/rules/"+id).contentType("application/json").content(mapper.writeValueAsString(invalid))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
@@ -276,12 +268,11 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * TAR-CRUD-010-API-DB. Через SQL меняет поля правила и устанавливает версию 2. GET должен вернуть именно
-     * новые значения.
-     * Component-Integration (PostgreSQL в контейнере). Меняем категорию и версию напрямую. Если GET продолжит
-     * отдавать старое правило, увидим версию 1 вместо 2.
+     * TAR-CRUD-010-API-DB. Component-Integration (PostgreSQL в контейнере). Меняем категорию, границы и наценку
+     * прямо в таблице. По тому же UUID запрашиваем правило через API и ждём версию 2 со ставкой 30%. Версия 1
+     * покажет, что сервис вернул старые данные.
      */
-    @Test @DisplayName("TAR-CRUD-010-API-DB: прямые изменения SQL становятся видимыми через GET")
+    @Test @DisplayName("TAR-CRUD-010-API-DB: После изменения в базе API возвращает ставку 30% и версию 2")
     void readsDirectUpdate() throws Exception {
         UUID id=insertRule();
         jdbc.update("UPDATE tariff_rules SET version=2,product_type=?,lower_bound=5.00,upper_bound=NULL,markup_rate=0.30 WHERE tariff_rule_id=?",DRY_FOOD.name(),id);
@@ -289,24 +280,22 @@ class TariffApiDatabaseTest {
     }
 
     /**
-     * TAR-CRUD-011-API-DB. Удаляет подготовленное правило напрямую через SQL. GET должен вернуть {@code
-     * NOT_FOUND}.
-     * Component-Integration (PostgreSQL в контейнере). Удаляем строку в обход API. Если GET отдаёт старое правило
-     * вместо 404, он читает устаревшие данные.
+     * TAR-CRUD-011-API-DB. Component-Integration (PostgreSQL в контейнере). Удаляем тариф прямо из таблицы,
+     * минуя API. При следующем запросе по UUID ждём 404. Если сервис продолжает выдавать сохранённую копию, он
+     * вернёт старую ставку.
      */
-    @Test @DisplayName("TAR-CRUD-011-API-DB: прямое удаление SQL становится видимым через GET")
+    @Test @DisplayName("TAR-CRUD-011-API-DB: После удаления правила из базы API возвращает 404")
     void readsDirectDelete() throws Exception {
         UUID id=insertRule(); jdbc.update("DELETE FROM tariff_rules WHERE tariff_rule_id=?",id);
         mvc.perform(get("/tariffs/rules/"+id)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
     }
 
     /**
-     * TAR-CRUD-012-API-DB. После подготовки правила через SQL запрашивает общий список. Отбирает правила
-     * своего города и проверяет одну запись со всеми исходными условиями.
-     * Component-Integration (PostgreSQL в контейнере). Добавляем одно правило для отдельного города. Только запрос
-     * списка покажет, вернёт ли он ровно эту строку со всеми полями.
+     * TAR-CRUD-012-API-DB. Component-Integration (PostgreSQL в контейнере). Добавляем тариф для отдельного
+     * города и запрашиваем общий список. Среди записей этого города должно быть ровно одно правило со всеми
+     * исходными полями. Запрос по UUID не проверяет, попала ли строка в список.
      */
-    @Test @DisplayName("TAR-CRUD-012-API-DB: список содержит все поля подготовленного правила")
+    @Test @DisplayName("TAR-CRUD-012-API-DB: В списке тарифов есть новое правило со всеми условиями")
     void listsPreparedRule() throws Exception {
         UUID id=insertRule();
         RulesResponse response=read(mvc.perform(get("/tariffs/rules")).andExpect(status().isOk()).andReturn(),RulesResponse.class);

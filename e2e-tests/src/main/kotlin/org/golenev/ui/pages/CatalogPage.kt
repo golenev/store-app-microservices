@@ -22,14 +22,14 @@ class CatalogPage {
     private val cartState = `$`("#cart-state").name("Состояние корзины")
     private val operation = `$`("#operation").name("Статус принятия и передачи заявки")
 
-    /** Открывает каталог и ждёт готовность независимой корзины, созданной сервером. */
-    @Step("Открываем страницу и ожидаем готовность")
+    /** Открывает каталог и ждёт, пока покупатель сможет создать корзину. */
+    @Step("Открываем каталог и ждём, пока можно будет создать корзину")
     fun open() {
         Selenide.open("/products.html")
         newCart.shouldBe(visible, enabled)
     }
 
-    /** Открывает новую корзину в том же магазине и ждёт пустой состав и доступность управления. */
+    /** Начинает новую покупку в том же магазине и проверяет, что корзина открыта и пуста. */
     @Step("Начинаем новую покупку в том же магазине")
     fun startNewCart() {
         newCart.shouldBe(visible, enabled).click()
@@ -39,7 +39,7 @@ class CatalogPage {
     }
 
     /** Проверяет, что при нулевом остатке нельзя выбрать количество и положить товар [productId] в открытую корзину. */
-    @Step("Проверяем недоступность распроданного товара {productId}")
+    @Step("Проверяем, что распроданный товар {productId} нельзя добавить в корзину")
     fun checkSoldOut(productId: String) {
         val card = cards.findBy(attribute("data-product-id", productId))
         card.find(".stock").shouldHave(exactText("Доступно: 0"))
@@ -47,7 +47,7 @@ class CatalogPage {
         card.find("button[type='submit']").shouldBe(visible, disabled)
     }
 
-    /** Задаёт количество через карточку продукта с нужным UUID и проверяет отображённую серверную позицию корзины. */
+    /** В карточке товара [productId] указывает [quantity] и сверяет цену в корзине с [expectedUnitPrice]. */
     @Step("Добавляем товар {productId} в корзину")
     fun add(productId: String, quantity: Int, expectedUnitPrice: String) {
         val card = cards.findBy(attribute("data-product-id", productId)).name("Карточка продукта $productId")
@@ -60,15 +60,15 @@ class CatalogPage {
         submit.shouldBe(enabled)
     }
 
-    /** Находит карточку по коду поставленного товара и проверяет подпись типа для покупателя. */
+    /** Проверяет, что в карточке товара [productId] покупатель видит категорию [productType]. */
     @Step("Проверяем тип {productType} в карточке товара {productId}")
     fun checkProductType(productId: String, productType: ProductType) {
         val card = cards.findBy(attribute("data-product-id", productId))
         card.find(".product-type").name("Тип товара $productId").shouldBe(visible).shouldHave(exactText(productType.label))
     }
 
-    /** Обновляет каталог до появления ожидаемого остатка и цены; ожидание доставки между сервисами остаётся внутри страницы. */
-    @Step("Ожидаем товар {productId}: остаток {quantity}, цена {unitPrice}")
+    /** Обновляет каталог, пока у товара [productId] не появятся остаток [quantity] и цена [unitPrice]. */
+    @Step("Ждём, пока в каталоге появится товар {productId} в количестве {quantity} шт. по {unitPrice} ₽")
     fun awaitProduct(productId: String, quantity: Int, unitPrice: String) {
         SelenideWait(WebDriverRunner.getWebDriver(), 40000, 500).until {
             val card = cards.findBy(attribute("data-product-id", productId))
@@ -86,58 +86,58 @@ class CatalogPage {
         card.find(".price").shouldHave(exactText("$unitPrice ₽").because("цена должна включать тарифную наценку"))
     }
 
-    /** Читает идентификатор остатка из формы выбранного товара для независимого сопоставления с сообщением заявки. */
-    @Step("Читаем идентификатор позиции каталога {productId}")
+    /** Возвращает номер позиции [productId] в каталоге, чтобы сверить его с номером в сообщении о покупке. */
+    @Step("Смотрим номер позиции товара {productId} в каталоге")
     fun stockItemId(productId: String): String {
         val card = cards.findBy(attribute("data-product-id", productId))
         return card.shouldBe(visible.because("позиция должна быть доступна до чтения её идентификатора"))
             .find("form").getAttribute("data-stock").shouldNotBeNull()
     }
 
-    /** Нажимает оформление заявки. Ожидаемый успешный переход или отказ сценарий проверяет отдельно. */
-    @Step("Отправляем оформление корзины")
+    /** Нажимает «Оформить заявку». Что увидит покупатель после нажатия, проверяет сам сценарий. */
+    @Step("Нажимаем «Оформить заявку»")
     fun submit() {
         submit.shouldBe(visible, enabled).click()
     }
 
-    /** Обновляет каталог и корзину кнопкой приложения, сохраняя текущий пользовательский процесс. */
+    /** Нажимает кнопку обновления каталога и корзины, не перезагружая страницу. */
     @Step("Обновляем каталог и корзину")
     fun refresh() {
         refresh.shouldBe(visible, enabled).click()
     }
 
-    /** Перезагружает ту же вкладку, сохраняя её идентификаторы в sessionStorage. */
-    @Step("Перезагружаем страницу с сохранённой операцией")
+    /** Обновляет страницу в той же вкладке, чтобы браузер мог восстановить запрос из sessionStorage. */
+    @Step("Обновляем страницу в той же вкладке")
     fun reload() {
         Selenide.refresh()
     }
 
-    /** Ждёт отображённое подтверждение передачи заявки в Kafka. Это не подтверждение оплаты. */
-    @Step("Проверяем передачу принятой заявки")
+    /** Ждёт на странице статус PUBLISHED. Он означает, что магазин отправил заявку в Kafka. */
+    @Step("Проверяем, что магазин сообщил об отправке заявки в Kafka")
     fun checkPublished() {
         operation.shouldHave(text("PUBLISHED — заявка передана в Kafka."), Duration.ofSeconds(40))
     }
 
-    /** Проверяет состояние неизвестного результата оформления перед повтором или перезагрузкой. */
-    @Step("Проверяем сообщение о неизвестном результате операции")
+    /** Проверяет, что покупатель видит сообщение «Результат оформления неизвестен» до обновления страницы. */
+    @Step("Проверяем, что на странице написано «Результат оформления неизвестен»")
     fun checkUnknownOutcome() {
         operation.shouldHave(text("Результат оформления неизвестен"))
     }
 
     /** Проверяет, что после повтора браузер показывает номер уже принятой заявки [submissionId]. */
-    @Step("Проверяем номер принятой заявки {submissionId}")
+    @Step("Сверяем номер заявки на странице с номером {submissionId}")
     fun checkSubmissionId(submissionId: String) {
         operation.shouldHave(text("Номер: $submissionId"))
     }
 
-    /** Проверяет точную серверную сумму корзины. Вычисления денег с плавающей точкой в браузере не используются. */
-    @Step("Проверяем сумму корзины {expectedAmount}")
+    /** Сверяет сумму на странице с ожидаемой суммой покупки [expectedAmount] в рублях. */
+    @Step("Проверяем, что сумма в корзине составляет {expectedAmount} ₽")
     fun checkTotal(expectedAmount: String) {
         total.shouldHave(exactText("Итого: $expectedAmount ₽"))
     }
 
-    /** Читает сохранённый cartId нужного магазина для сопоставления операции UI с сервером и историей запросов. */
-    @Step("Читаем идентификатор текущей корзины")
+    /** Возвращает номер корзины магазина [storeId] из текущей вкладки для сверки с заявкой. */
+    @Step("Узнаём номер открытой на странице корзины")
     fun cartId(storeId: String): String {
         return Selenide.executeJavaScript<String>("const raw=sessionStorage.getItem(arguments[0]); return raw ? JSON.parse(raw).cartId : null", "shop:v1:cart:$storeId").shouldNotBeNull()
     }

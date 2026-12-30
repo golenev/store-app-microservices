@@ -25,10 +25,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
- * Проверяет запросы API поставок и сохранённые строки в отдельном PostgreSQL в контейнере. MockMvc
- * выполняет контроллеры и обработку ошибок без сетевого HTTP-сервера. Миграции сервиса создают схему;
- * подготовка данных и операции сервиса завершают свои транзакции до независимого чтения результата. Kafka
- * и базы Docker Compose не используются.
+ * Проверяем, что склад показывает по номеру поставки и как назначает повторный расчёт. MockMvc вызывает
+ * контроллеры без сетевого порта. Миграции склада создают таблицы в отдельном контейнере PostgreSQL.
+ * Результат читаем после завершения транзакции. Kafka и базы стенда не используем.
  */
 @Tag("component-integration")
 @ResourceLock("warehouse-pricing-queue")
@@ -79,12 +78,11 @@ class WarehouseApiDatabaseTest {
     }
 
     /**
-     * WH-API-DB-001. При подготовленной ожидающей поставке запрашивает её через GET. Проверяет магазин, даты,
-     * состояние и денежные значения строки.
-     * Component-Integration (PostgreSQL в контейнере). Отдельно записываем поставку и 10 единиц по 100 ₽. Если GET
-     * потеряет строку товара, одного верного статуса будет мало.
+     * WH-API-DB-001. Component-Integration (PostgreSQL в контейнере). Цена продажи ещё не рассчитана.
+     * Записываем поставку и строку с десятью единицами по 100 ₽ в разные таблицы. В ответе API сверяем товар,
+     * количество, закупочную цену и время следующей попытки. Так заметим потерю строки при чтении.
      */
-    @Test @DisplayName("WH-API-DB-001: подготовленная поставка читается со всеми исходными полями")
+    @Test @DisplayName("WH-API-DB-001: Пока склад ждёт расчёта, в поставке видны количество и закупочная цена")
     void readsPreparedDelivery() throws Exception {
         View view=read(mvc.perform(get(path())).andExpect(status().isOk()).andReturn());
         assertThat(view.storeId()).isEqualTo(storeId); assertThat(view.deliveryId()).isEqualTo(deliveryId);
@@ -95,12 +93,11 @@ class WarehouseApiDatabaseTest {
     }
 
     /**
-     * WH-API-DB-002. Для ожидающей поставки отправляет POST повтора расчёта. Проверяет, что время следующей
-     * попытки стало равно фиксированному текущему времени, а состояние и число попыток не изменились.
-     * Component-Integration (PostgreSQL в контейнере). Ставим повтор на час позже. После ручного запроса читаем
-     * время из БД. Если оно осталось прежним, расчёт сейчас не начнётся.
+     * WH-API-DB-002. Component-Integration (PostgreSQL в контейнере). Расчёт назначен через час. Сотрудник
+     * просит повторить его сейчас. Сверяем время в ответе и в базе. Новая попытка уже разрешена, но счётчик ещё
+     * не вырос, а поставка по-прежнему ждёт расчёта.
      */
-    @Test @DisplayName("WH-API-DB-002: повтор расчёта фиксирует немедленную попытку в базе данных")
+    @Test @DisplayName("WH-API-DB-002: После ручного запроса склад может повторить расчёт сразу")
     void schedulesRetry() throws Exception {
         View view=read(mvc.perform(post(path()+"/retry-pricing")).andExpect(status().isAccepted()).andReturn());
         assertThat(nextAttempt()).isEqualTo(clock.instant()); assertThat(view.nextAttemptAt()).isEqualTo(clock.instant());
@@ -109,12 +106,11 @@ class WarehouseApiDatabaseTest {
     }
 
     /**
-     * WH-API-DB-003. Запрашивает неизвестную поставку через GET. Проверяет {@code NOT_FOUND} и сохранение
-     * прежнего числа строк своих поставок.
-     * Component-Integration (PostgreSQL в контейнере). Ищем в таблице номера подготовленной и неизвестной поставок.
-     * Если GET создал строку для D-missing, увидим два номера вместо одного.
+     * WH-API-DB-003. Component-Integration (PostgreSQL в контейнере). По номеру D-missing склад должен вернуть
+     * 404. Ищем в таблице этот номер и номер существующей поставки. Если при чтении склад создал лишнюю запись,
+     * увидим две поставки вместо одной.
      */
-    @Test @DisplayName("WH-API-DB-003: чтение отсутствующей поставки не создаёт запись")
+    @Test @DisplayName("WH-API-DB-003: Запрос по неизвестному номеру не создаёт поставку")
     void rejectsMissingRead() throws Exception {
         mvc.perform(get("/stores/"+storeId+"/deliveries/D-missing")).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
         assertThat(jdbc.queryForList("SELECT delivery_id FROM deliveries WHERE store_id=? AND delivery_id IN (?, 'D-missing')",
@@ -122,12 +118,11 @@ class WarehouseApiDatabaseTest {
     }
 
     /**
-     * WH-API-DB-004. Отправляет POST повтора расчёта неизвестной поставки. Проверяет {@code NOT_FOUND}: новая
-     * поставка не создаётся.
-     * Component-Integration (PostgreSQL в контейнере). После запроса повтора ищем D-missing в таблице. Проверяем,
-     * что сервис не создал поставку под отсутствующим номером.
+     * WH-API-DB-004. Component-Integration (PostgreSQL в контейнере). Сотрудник запросил повторный расчёт по
+     * номеру D-missing. Ждём 404 и проверяем, что в таблице осталась только исходная поставка. Запрос повтора
+     * не должен создавать новую.
      */
-    @Test @DisplayName("WH-API-DB-004: повтор отсутствующей поставки не создаёт запись")
+    @Test @DisplayName("WH-API-DB-004: Склад не создаёт поставку по запросу повторного расчёта")
     void rejectsMissingRetry() throws Exception {
         mvc.perform(post("/stores/"+storeId+"/deliveries/D-missing/retry-pricing")).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
         assertThat(jdbc.queryForList("SELECT delivery_id FROM deliveries WHERE store_id=? AND delivery_id IN (?, 'D-missing')",
@@ -136,12 +131,11 @@ class WarehouseApiDatabaseTest {
     }
 
     /**
-     * WH-API-DB-005. Через SQL переводит поставку в {@code POSTED}, затем запрашивает повтор расчёта.
-     * Проверяет конфликт и сохранение состояния и даты поставки.
-     * Component-Integration (PostgreSQL в контейнере). Уже есть проведённая поставка. После отказа проверяем, что
-     * POSTED и время проведения сохранились, новой попытки нет.
+     * WH-API-DB-005. Component-Integration (PostgreSQL в контейнере). Склад уже рассчитал цену и провёл
+     * поставку. На запрос повторного расчёта ждём 409. В базе должен остаться статус POSTED, а в ответе при
+     * чтении прежнее время проведения без новой попытки.
      */
-    @Test @DisplayName("WH-API-DB-005: повтор уже оприходованной поставки отклоняется без изменения")
+    @Test @DisplayName("WH-API-DB-005: Уже проведённую поставку нельзя оценить повторно")
     void rejectsPostedRetry() throws Exception {
         jdbc.update("UPDATE deliveries SET state='POSTED',posted_at=?,next_attempt_at=NULL WHERE store_id=? AND delivery_id=?",Timestamp.from(clock.instant()),storeId,deliveryId);
         mvc.perform(post(path()+"/retry-pricing")).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DELIVERY_NOT_WAITING_PRICING"));
@@ -151,12 +145,11 @@ class WarehouseApiDatabaseTest {
     }
 
     /**
-     * WH-API-DB-006. Через SQL назначает владельца расчёта и срок его работы. POST повтора меняет расписание,
-     * сохраняя идентификатор владельца и его срок.
-     * Component-Integration (PostgreSQL в контейнере). Назначаем владельца на 30 секунд. Если ручной повтор сотрёт
-     * его токен или срок, второму обработчику достанется та же поставка.
+     * WH-API-DB-006. Component-Integration (PostgreSQL в контейнере). Обработчик получил 30 секунд на расчёт. В
+     * это время сотрудник запросил повтор. Проверяем, что в таблице изменилось время следующей попытки, а токен
+     * и срок работы первого обработчика сохранились. Иначе одну поставку могут провести дважды.
      */
-    @Test @DisplayName("WH-API-DB-006: повтор расчёта сохраняет действующую аренду попытки")
+    @Test @DisplayName("WH-API-DB-006: Ручной повтор оставляет расчёт за первым обработчиком")
     void preservesLeaseOnRetry() throws Exception {
         UUID token=UUID.randomUUID(); Instant until=clock.instant().plusSeconds(30);
         jdbc.update("UPDATE deliveries SET lease_token=?,lease_until=? WHERE store_id=? AND delivery_id=?",token,Timestamp.from(until),storeId,deliveryId);
@@ -167,12 +160,11 @@ class WarehouseApiDatabaseTest {
     }
 
     /**
-     * WH-API-DB-007. Через SQL меняет количество с 10 на 3 и закупочную цену на 105.25. GET должен вернуть оба
-     * новых значения.
-     * Component-Integration (PostgreSQL в контейнере). Меняем 10 единиц по 100 ₽ на 3 по 105,25 ₽ в обход API. Так
-     * видно, откуда GET взял количество и цену.
+     * WH-API-DB-007. Component-Integration (PostgreSQL в контейнере). В строке поставки было десять единиц по
+     * 100 ₽. Прямо в базе меняем их на три по 105,25 ₽. При чтении поставки через API должны измениться и
+     * количество, и закупочная цена.
      */
-    @Test @DisplayName("WH-API-DB-007: прямое изменение строки поставки видно при чтении")
+    @Test @DisplayName("WH-API-DB-007: После изменения в базе склад возвращает три единицы по 105,25 ₽")
     void readsDirectUpdate() throws Exception {
         jdbc.update("UPDATE delivery_items SET quantity=3,purchase_price=105.25 WHERE store_id=? AND delivery_id=?",storeId,deliveryId);
         View view=read(mvc.perform(get(path())).andExpect(status().isOk()).andReturn());
@@ -180,12 +172,11 @@ class WarehouseApiDatabaseTest {
     }
 
     /**
-     * WH-API-DB-008. Удаляет строку и саму поставку через SQL. GET должен вернуть {@code NOT_FOUND}, а не
-     * прежнее состояние.
-     * Component-Integration (PostgreSQL в контейнере). Удаляем поставку и её товары в обход API. Ответ 200 вместо 404
-     * покажет, что сервис отдал старые данные.
+     * WH-API-DB-008. Component-Integration (PostgreSQL в контейнере). Удаляем поставку вместе с товарами
+     * напрямую из базы. При следующем запросе по её номеру ждём 404. Если склад продолжает выдавать сохранённую
+     * копию, он вернёт старую поставку.
      */
-    @Test @DisplayName("WH-API-DB-008: прямое удаление поставки делает её недоступной")
+    @Test @DisplayName("WH-API-DB-008: При запросе удалённой поставки склад возвращает 404")
     void rejectsDirectDelete() throws Exception {
         jdbc.update("DELETE FROM delivery_items WHERE store_id=? AND delivery_id=?",storeId,deliveryId);
         jdbc.update("DELETE FROM deliveries WHERE store_id=? AND delivery_id=?",storeId,deliveryId);
@@ -193,22 +184,20 @@ class WarehouseApiDatabaseTest {
     }
 
     /**
-     * WH-API-DB-009. Запрашивает существующую поставку через другой магазин и проверяет {@code NOT_FOUND}.
-     * Затем убеждается, что она доступна через свой магазин.
-     * Component-Integration (PostgreSQL в контейнере). Есть поставка S-1. Запрос без фильтра магазина вернул бы её
-     * и для S-2. Ждём 404 в S-2 и успешное чтение в S-1.
+     * WH-API-DB-009. Component-Integration (PostgreSQL в контейнере). Поставка адресована Москве. Запрашиваем
+     * её сначала для Петербурга, затем для Москвы. Если в SQL пропущен код магазина, оба запроса вернут
+     * поставку. Ждём 404 в первом случае и данные поставки во втором.
      */
-    @Test @DisplayName("WH-API-DB-009: поставка чужого магазина не раскрывается")
+    @Test @DisplayName("WH-API-DB-009: Московская поставка доступна только московскому магазину")
     void rejectsOtherStore() throws Exception {
         mvc.perform(get("/stores/S-2/deliveries/"+deliveryId)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
         assertThat(read(mvc.perform(get(path())).andExpect(status().isOk()).andReturn()).storeId()).isEqualTo(storeId);
     }
 
     /**
-     * При подготовке вырос номер приёмки S-1. Попытка сменить город S-2 должна отклоняться
-     * независимо от поставок. Проверяет обе привязки после отката транзакции.
-     * Component-Integration (PostgreSQL в контейнере). Увеличиваем счётчик S-1 и пробуем сменить город S-2. Триггер
-     * должен запретить только смену города.
+     * Component-Integration (PostgreSQL в контейнере). При приёмке склад увеличивает счётчик поставок Москвы.
+     * Затем пробуем изменить город петербургского магазина. Проверяем, что триггер базы запрещает смену города
+     * и при этом позволяет нумеровать поставки.
      */
     @Test
     void protectsCitiesWhileAllowingDeliverySequence() {

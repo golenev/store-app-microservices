@@ -11,41 +11,35 @@ import java.util.Objects;
 import static org.assertj.core.api.Assertions.*;
 
 /**
- * Проверяет допустимые символы и длину идентификатора поставки прямым вызовом кода. HTTP, Spring, БД и
- * Kafka не запускаются.
+ * Проверяем допустимые символы и длину номера поставки. Вызываем функцию напрямую, без HTTP, Spring, базы и
+ * Kafka.
  */
 @Tag("unit")
 class WarehousePureLogicTest {
     private final DeliveryCodec codec = new DeliveryCodec(new ObjectMapper());
 
     /**
-     * WH-LOGIC-001. Передаёт допустимый идентификатор {@code D-1} через {@code ReflectionUtils}. Ожидает
-     * исходную строку без изменений.
-     * Unit / Pure Functions. Здесь мы вызываем только функцию проверки кода, чтобы не спутать ошибку формата с
-     * отсутствием поставки в БД.
+     * WH-LOGIC-001. Unit / Pure Functions. Передаём функции номер D-1. Проверяем, что она вернула его без
+     * изменений. Для проверки формата не нужно создавать поставку с таким номером.
      */
-    @Test @DisplayName("WH-LOGIC-001: допустимый идентификатор сохраняется")
+    @Test @DisplayName("WH-LOGIC-001: Номер поставки D-1 принимается без изменений")
     void acceptsIdentifier() { assertThat(identifier("D-1")).isEqualTo("D-1"); }
 
     /**
-     * WH-LOGIC-002. Передаёт идентификатор {@code D 1} с пробелом. Проверяет {@code VALIDATION_ERROR}:
-     * неверный ввод не исправляется и не принимается.
-     * Unit / Pure Functions. Здесь мы проверяем строку до поиска. Так видно, отклонила ли функция пробел или молча
-     * удалила его.
+     * WH-LOGIC-002. Unit / Pure Functions. В номере D 1 стоит пробел. Передаём строку в функцию и ждём
+     * VALIDATION_ERROR. Если убрать пробел автоматически, можно открыть другую поставку.
      */
-    @Test @DisplayName("WH-LOGIC-002: пробел в идентификаторе отклоняется")
+    @Test @DisplayName("WH-LOGIC-002: Пробел в номере поставки недопустим")
     void rejectsWhitespace() {
         assertThatThrownBy(() -> identifier("D 1")).isInstanceOfSatisfying(DeliveryException.class,
                 error -> assertThat(error.code()).isEqualTo("VALIDATION_ERROR"));
     }
 
     /**
-     * WH-LOGIC-003. Проверяет границу длины идентификатора: 64 допустимых символа принимаются, 65 вызывают
-     * ошибку. Внешние системы не используются.
-     * Unit / Pure Functions. Здесь мы ограничиваемся функцией, чтобы отличить её границу в 64 символа от
-     * ограничений столбца БД.
+     * WH-LOGIC-003. Unit / Pure Functions. У номера поставки есть предел в 64 символа. Передаём функции строки
+     * длиной 64 и 65 символов. Только вторая должна вызвать ошибку, ещё до записи в базу.
      */
-    @Test @DisplayName("WH-LOGIC-003: граница длины 64 символа")
+    @Test @DisplayName("WH-LOGIC-003: В номере поставки допустимо 64 символа, 65 уже нет")
     void checksLengthBoundary() {
         assertThat(identifier("D".repeat(64))).hasSize(64);
         assertThatThrownBy(() -> identifier("D".repeat(65))).isInstanceOf(DeliveryException.class);

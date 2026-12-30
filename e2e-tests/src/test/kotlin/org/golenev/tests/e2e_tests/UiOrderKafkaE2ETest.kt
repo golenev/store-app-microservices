@@ -36,12 +36,12 @@ import java.time.Instant
 import java.util.UUID
 
 /**
- * Проверяет путь от формы поставщика до события OrderSubmitted для одной и двух позиций.
- * Браузер показывает результат расчёта наценки, а чтение inventory независимо подтверждает момент списания.
+ * Оформляем покупку в браузере и находим её в Kafka по номеру заявки. Сверяем цены и товары в сообщении с
+ * тем, что выбрал покупатель, а остатки в каталоге с записями в базе магазина.
  */
 @Epic("Учебный магазин")
 @Feature("Поставка и заявка через браузер до сообщения получателю")
-@DisplayName("Поставка через форму и оформление заявки с проверкой сообщения получателю")
+@DisplayName("От поставки товара до сообщения о покупке в Kafka")
 class UiOrderKafkaE2ETest {
     private val storeId = "S-1"
     private val topic = "store.order-submitted"
@@ -49,14 +49,14 @@ class UiOrderKafkaE2ETest {
         it.payload.submissionId
     }
 
-    /** Настраивает браузер и фиксирует начало чтения до первой поставки; каждому тесту принадлежит отдельный consumer. */
+    /** Начинает читать Kafka до первой поставки. Каждый тест слушает сообщения независимо от остальных. */
     @BeforeEach
     fun setUp() {
         DriverConfig().setup()
         consumer.start()
     }
 
-    /** Закрывает браузер и consumer даже при падении сценария; созданные бизнес-данные остаются согласно правилам проекта. */
+    /** Закрывает браузер и соединение с Kafka даже при ошибке. Поставки и покупки остаются в магазине. */
     @AfterEach
     fun tearDown() {
         try {
@@ -72,56 +72,56 @@ class UiOrderKafkaE2ETest {
     }
 
     /**
-     * Из десяти единиц по 100 рублей три попадают в корзину по 120 рублей. Только оформление уменьшает остаток до семи.
-     * E2E. Здесь мы проходим путь от формы поставщика до чтения Kafka. Иначе можно пропустить потерю сообщения
-     * после списания трёх единиц.
+     * E2E. Покупатель кладёт в корзину три кабеля по 120 ₽. В магазине ещё десять кабелей, а после оформления
+     * остаётся семь. По номеру заявки находим в Kafka сообщение на 360 ₽. По одному списанию товара
+     * нельзя узнать, отправил ли магазин сообщение.
      */
     @Test
     @AllureId("161")
-    @DisplayName("Поставка десяти единиц и покупка трёх оставляют семь на витрине и в STORE")
+    @DisplayName("Из десяти кабелей купили три. В магазине осталось семь, в Kafka пришла заявка на 360 ₽")
     fun shouldPublishCompleteOrderAfterUiDeliveryAndCheckout() {
         val productId = UUID.randomUUID().toString()
         val shortName = "Кабель USB-C «учебный»"
-        step("Заполняем поставку десяти единиц товара $productId по 100 рублей") {
+        step("Указываем в форме поставщика 10 кабелей $productId по 100 ₽") {
             supplierPage.open()
             supplierPage.fill(productId, 10, "100.00", shortName, "Поставка для проверки заявки получателю")
         }
-        step("Отправляем поставку товара $productId") { supplierPage.send() }
-        step("Проверяем оприходование поставки товара $productId") { supplierPage.checkPosted() }
-        val stockItemId = step("Проверяем десять единиц товара $productId в каталоге по 120 рублей") {
+        step("Отправляем поставку кабелей $productId") { supplierPage.send() }
+        step("Ждём, пока склад рассчитает цену кабеля $productId") { supplierPage.checkPosted() }
+        val stockItemId = step("Проверяем, что в каталоге 10 кабелей $productId по 120 ₽") {
             catalogPage.open()
             catalogPage.awaitProduct(productId, 10, "120.00")
             catalogPage.checkProductType(productId, ProductType.NON_FOOD)
             catalogPage.stockItemId(productId)
         }
-        val cartId = step("Добавляем три единицы товара $productId в корзину покупателя") {
+        val cartId = step("Добавляем в корзину три кабеля $productId") {
             catalogPage.add(productId, 3, "120.00")
             catalogPage.cartId(storeId)
         }
-        step("Проверяем сумму 360 рублей и отсутствие резервирования на витрине и в STORE") {
+        step("Проверяем, что в корзине товаров на 360 ₽, а в каталоге и базе магазина по-прежнему 10 кабелей") {
             catalogPage.checkTotal("360.00")
             catalogPage.awaitProduct(productId, 10, "120.00")
             InventoryDao.findByStoreAndProduct(storeId, productId)
                 .shouldBe(InventoryRow(UUID.fromString(stockItemId), storeId, productId, 10))
         }
-        val submission = step("Оформляем заявку на три единицы товара $productId") {
+        val submission = step("Оформляем покупку трёх кабелей $productId") {
             val body = interceptResponseBody(getSelenideProxy(), "/stores/$storeId/carts/$cartId/submit") {
                 catalogPage.submit()
                 catalogPage.checkPublished()
             }
             JsonUtils.objectMapper.readValue<Submission>(body)
         }
-        val record = step("Получаем переданную заявку ${submission.submissionId}") {
+        val record = step("Находим в Kafka сообщение о заявке ${submission.submissionId}") {
             val messages = consumer.waitForKeyList(submission.submissionId, max = 1)
-            withClue("Получатель должен увидеть заявку ${submission.submissionId} в $topic") { messages.shouldHaveSize(1) }
+            withClue("В топике $topic должно быть сообщение о заявке ${submission.submissionId}") { messages.shouldHaveSize(1) }
             messages.single()
         }
-        step("Проверяем все данные переданной заявки ${submission.submissionId}") {
+        step("Сверяем номер заявки ${submission.submissionId}, состав покупки и сумму в сообщении") {
             checkEnvelope(record, submission, cartId, "360.00")
-            withClue("В заявке должна остаться ровно одна заказанная позиция") { record.value.payload.items.shouldHaveSize(1) }
+            withClue("В заявке должна быть одна строка с тремя кабелями") { record.value.payload.items.shouldHaveSize(1) }
             checkLine(record.value.payload.items.single(), CartLine(stockItemId, productId, shortName, 3, "120.00", "360.00"))
         }
-        step("Проверяем остаток семи единиц товара $productId после оформления") {
+        step("Проверяем, что после покупки осталось семь кабелей $productId") {
             catalogPage.refresh()
             catalogPage.awaitProduct(productId, 7, "120.00")
             InventoryDao.findByStoreAndProduct(storeId, productId)
@@ -131,68 +131,68 @@ class UiOrderKafkaE2ETest {
     }
 
     /**
-     * Две независимые поставки с разными тарифами формируют одну заявку без потерянных или подменённых позиций.
-     * E2E. Здесь мы покупаем оба товара в браузере и читаем Kafka. Даже при верной сумме на странице в событии
-     * может пропасть одна из позиций.
+     * E2E. Кабель и адаптер поступили с разными наценками. Покупатель берёт два кабеля по 120 ₽ и адаптер за
+     * 625 ₽. Сверяем обе строки в Kafka с покупкой на 865 ₽. По одной сумме на странице нельзя узнать, какие
+     * товары попали в сообщение.
      */
     @Test
     @AllureId("162")
-    @DisplayName("Заявка из двух товаров сохраняет обе позиции, разные тарифные цены и общую сумму")
+    @DisplayName("В заявке на 865 ₽ два кабеля по 120 ₽ и один адаптер за 625 ₽")
     fun shouldPublishEveryLineOfUiOrderWithDifferentTariffs() {
         val firstProductId = UUID.randomUUID().toString()
         val secondProductId = UUID.randomUUID().toString()
         val firstName = "Кабель — тариф 20%"
         val secondName = "Адаптер — тариф 25%"
-        step("Заполняем поставку десяти единиц товара $firstProductId по 100 рублей") {
+        step("Указываем в форме поставщика 10 кабелей $firstProductId по 100 ₽") {
             supplierPage.open()
             supplierPage.fill(firstProductId, 10, "100.00", firstName, "Первый товар заявки")
         }
-        step("Отправляем первую поставку товара $firstProductId") { supplierPage.send() }
-        step("Проверяем оприходование первой поставки") { supplierPage.checkPosted() }
-        step("Заполняем новую поставку четырёх единиц товара $secondProductId по 500 рублей") {
+        step("Отправляем поставку кабелей $firstProductId") { supplierPage.send() }
+        step("Ждём, пока склад рассчитает цену кабеля") { supplierPage.checkPosted() }
+        step("Указываем во второй поставке четыре адаптера $secondProductId по 500 ₽") {
             supplierPage.newDelivery()
             supplierPage.fill(secondProductId, 4, "500.00", secondName, "Второй товар заявки")
         }
-        step("Отправляем вторую поставку товара $secondProductId") { supplierPage.send() }
-        step("Проверяем оприходование второй поставки") { supplierPage.checkPosted() }
-        val firstStockId = step("Проверяем десять единиц первого товара в каталоге по 120 рублей") {
+        step("Отправляем поставку адаптеров $secondProductId") { supplierPage.send() }
+        step("Ждём, пока склад рассчитает цену адаптера") { supplierPage.checkPosted() }
+        val firstStockId = step("Проверяем, что в каталоге 10 кабелей по 120 ₽") {
             catalogPage.open()
             catalogPage.awaitProduct(firstProductId, 10, "120.00")
             catalogPage.stockItemId(firstProductId)
         }
-        val secondStockId = step("Проверяем четыре единицы второго товара в каталоге по 625 рублей") {
+        val secondStockId = step("Проверяем, что в каталоге четыре адаптера по 625 ₽") {
             catalogPage.awaitProduct(secondProductId, 4, "625.00")
             catalogPage.stockItemId(secondProductId)
         }
-        val cartId = step("Добавляем два первых товара и один второй товар в общую корзину") {
+        val cartId = step("Кладём в одну корзину два кабеля и один адаптер") {
             catalogPage.add(firstProductId, 2, "120.00")
             catalogPage.add(secondProductId, 1, "625.00")
             catalogPage.cartId(storeId)
         }
-        step("Проверяем сумму корзины 865 рублей") { catalogPage.checkTotal("865.00") }
-        val submission = step("Оформляем заявку с двумя разными товарами") {
+        step("Проверяем, что покупка стоит 865 ₽") { catalogPage.checkTotal("865.00") }
+        val submission = step("Оформляем покупку кабелей и адаптера") {
             val body = interceptResponseBody(getSelenideProxy(), "/stores/$storeId/carts/$cartId/submit") {
                 catalogPage.submit()
                 catalogPage.checkPublished()
             }
             JsonUtils.objectMapper.readValue<Submission>(body)
         }
-        val record = step("Получаем переданную заявку ${submission.submissionId} с двумя товарами") {
+        val record = step("Находим в Kafka сообщение о заявке ${submission.submissionId} на оба товара") {
             val messages = consumer.waitForKeyList(submission.submissionId, max = 1)
-            withClue("Получатель должен увидеть заявку ${submission.submissionId} в $topic") { messages.shouldHaveSize(1) }
+            withClue("В топике $topic должно быть сообщение о заявке ${submission.submissionId}") { messages.shouldHaveSize(1) }
             messages.single()
         }
-        step("Проверяем все данные заявки и обе позиции независимо от их порядка") {
+        step("Сверяем сумму и обе позиции заявки в любом порядке") {
             checkEnvelope(record, submission, cartId, "865.00")
             val items = record.value.payload.items
-            withClue("Заявка должна содержать обе заказанные позиции") { items.shouldHaveSize(2) }
-            withClue("Состав заявки не должен терять, дублировать или подменять товары") {
+            withClue("В заявке должно быть две строки") { items.shouldHaveSize(2) }
+            withClue("В заявке должны быть и кабель, и адаптер, каждый в своей строке") {
                 items.map { it.productId }.toSet().shouldBe(setOf(firstProductId, secondProductId))
             }
             checkLine(items.single { it.productId == firstProductId }, CartLine(firstStockId, firstProductId, firstName, 2, "120.00", "240.00"))
             checkLine(items.single { it.productId == secondProductId }, CartLine(secondStockId, secondProductId, secondName, 1, "625.00", "625.00"))
         }
-        step("Проверяем остатки восьми первых и трёх вторых товаров после оформления") {
+        step("Проверяем, что осталось восемь кабелей и три адаптера") {
             catalogPage.refresh()
             catalogPage.awaitProduct(firstProductId, 8, "120.00")
             catalogPage.awaitProduct(secondProductId, 3, "625.00")
@@ -204,43 +204,43 @@ class UiOrderKafkaE2ETest {
         }
     }
 
-    /** Сопоставляет все поля оболочки и заявки с наблюдавшимся ответом оформления и независимыми ожиданиями сценария. */
+    /** Сверяет магазин, корзину, сумму и данные события в Kafka с ответом на запрос оформления и условиями покупки. */
     private fun checkEnvelope(record: ConsumedMessage<OrderSubmitted>, submission: Submission, cartId: String, total: String) {
         val event = record.value
-        withClue("Топик события заявки") { record.topic.shouldBe(topic) }
-        withClue("Kafka key должен маршрутизировать заявку в её магазин") { record.key.shouldBe(storeId) }
-        withClue("Магазин ответа оформления") { submission.storeId.shouldBe(storeId) }
-        withClue("Корзина ответа оформления") { submission.cartId.shouldBe(cartId) }
-        withClue("Идентификатор события должен соответствовать принятой операции") { event.eventId.shouldBe(submission.eventId) }
+        withClue("Топик Kafka для оформленных заявок") { record.topic.shouldBe(topic) }
+        withClue("Ключ сообщения Kafka должен совпадать с кодом магазина") { record.key.shouldBe(storeId) }
+        withClue("Магазин в ответе на запрос оформления") { submission.storeId.shouldBe(storeId) }
+        withClue("Номер корзины в ответе на запрос оформления") { submission.cartId.shouldBe(cartId) }
+        withClue("Идентификатор события в Kafka должен совпадать с тем, который вернул магазин") { event.eventId.shouldBe(submission.eventId) }
         withClue("Тип события") { event.eventType.shouldBe("OrderSubmitted") }
         withClue("Версия схемы") { event.schemaVersion.shouldBe(1) }
-        withClue("Магазин события") { event.storeId.shouldBe(storeId) }
-        withClue("Время события должно соответствовать принятию заявки") { event.occurredAt.shouldBe(submission.acceptedAt) }
+        withClue("Код магазина в сообщении Kafka") { event.storeId.shouldBe(storeId) }
+        withClue("Время события должно совпадать со временем принятия заявки") { event.occurredAt.shouldBe(submission.acceptedAt) }
         withClue("Идентификатор заявки") { event.payload.submissionId.shouldBe(submission.submissionId) }
-        withClue("Корзина заявки") { event.payload.cartId.shouldBe(cartId) }
+        withClue("Номер корзины в заявке") { event.payload.cartId.shouldBe(cartId) }
         withClue("Время принятия заявки") { event.payload.acceptedAt.shouldBe(submission.acceptedAt) }
         withClue("Общая сумма заявки") { event.payload.totalAmount.shouldBe(total) }
         withClue("Валюта заявки") { event.payload.currency.shouldBe("RUB") }
-        withClue("Идентификаторы события, заявки и корзины должны быть каноническими UUID") {
+        withClue("Для номеров события, заявки и корзины нужны UUID в полном формате") {
             UUID.fromString(event.eventId).toString().shouldBe(event.eventId)
             UUID.fromString(event.payload.submissionId).toString().shouldBe(event.payload.submissionId)
             UUID.fromString(event.payload.cartId).toString().shouldBe(event.payload.cartId)
         }
-        withClue("Время заявки должно быть корректным ISO UTC") {
+        withClue("Время принятия заявки должно быть записано в формате ISO 8601 в UTC") {
             event.occurredAt.endsWith("Z").shouldBe(true)
             Instant.parse(event.occurredAt).shouldBe(Instant.parse(event.payload.acceptedAt))
         }
         val json = JsonUtils.objectMapper.readTree(record.rawValue)
-        withClue("Оболочка сообщения должна содержать ровно поля контракта") {
+        withClue("Сверяем поля сообщения со схемой события") {
             json.fieldNames().asSequence().toSet().shouldBe(setOf("eventId", "eventType", "schemaVersion", "occurredAt", "storeId", "payload"))
             json.get("schemaVersion").isIntegralNumber.shouldBe(true)
         }
-        withClue("Заявка должна содержать ровно поля контракта") {
+        withClue("Сверяем поля заявки со схемой") {
             json.get("payload").fieldNames().asSequence().toSet().shouldBe(setOf("submissionId", "cartId", "acceptedAt", "items", "totalAmount", "currency"))
             json.get("payload").get("totalAmount").isTextual.shouldBe(true)
         }
         json.get("payload").get("items").forEach { line ->
-            withClue("Позиция заявки должна содержать ровно поля контракта") {
+            withClue("Сверяем поля каждой позиции со схемой") {
                 line.fieldNames().asSequence().toSet().shouldBe(setOf("stockItemId", "productId", "shortName", "quantity", "unitPrice", "lineTotal"))
                 line.get("quantity").isIntegralNumber.shouldBe(true)
                 line.get("unitPrice").isTextual.shouldBe(true)
@@ -249,13 +249,13 @@ class UiOrderKafkaE2ETest {
         }
     }
 
-    /** Проверяет каждое поле позиции по исходному товару, количеству покупки и заранее рассчитанной тарифной цене. */
+    /** Сверяет код, название, количество, цену и сумму по товару в сообщении о покупке. */
     private fun checkLine(actual: CartLine, expected: CartLine) {
-        withClue("Позиция ${expected.productId}: идентификатор остатка из каталога") { actual.stockItemId.shouldBe(expected.stockItemId) }
-        withClue("Позиция ${expected.productId}: код товара") { actual.productId.shouldBe(expected.productId) }
-        withClue("Позиция ${expected.productId}: исходное название") { actual.shortName.shouldBe(expected.shortName) }
-        withClue("Позиция ${expected.productId}: заказанное количество") { actual.quantity.shouldBe(expected.quantity) }
-        withClue("Позиция ${expected.productId}: цена с тарифной наценкой") { actual.unitPrice.shouldBe(expected.unitPrice) }
-        withClue("Позиция ${expected.productId}: стоимость заказанного количества") { actual.lineTotal.shouldBe(expected.lineTotal) }
+        withClue("Идентификатор позиции каталога для товара ${expected.productId}") { actual.stockItemId.shouldBe(expected.stockItemId) }
+        withClue("Код товара ${expected.productId} в заявке") { actual.productId.shouldBe(expected.productId) }
+        withClue("Название товара ${expected.productId} из каталога") { actual.shortName.shouldBe(expected.shortName) }
+        withClue("Количество товара ${expected.productId} в заказе") { actual.quantity.shouldBe(expected.quantity) }
+        withClue("Цена товара ${expected.productId} с наценкой") { actual.unitPrice.shouldBe(expected.unitPrice) }
+        withClue("Сумма за все единицы товара ${expected.productId}") { actual.lineTotal.shouldBe(expected.lineTotal) }
     }
 }

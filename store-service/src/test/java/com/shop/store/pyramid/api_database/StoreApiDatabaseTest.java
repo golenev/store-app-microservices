@@ -64,10 +64,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Проверяет запросы API магазина и сохранённые строки в отдельном PostgreSQL в контейнере. MockMvc
- * выполняет контроллеры и обработку ошибок без сетевого HTTP-сервера. Flyway создаёт схему, Hibernate проверяет её;
- * подготовка данных и операции сервиса завершают свои транзакции до независимого чтения результата. Kafka
- * и базы Docker Compose не используются.
+ * Проверяем, что магазин записал в базу после поставки, изменения корзины и оформления покупки. MockMvc
+ * передаёт запросы контроллерам без открытия сетевого порта. Flyway создаёт таблицы в отдельном контейнере
+ * PostgreSQL, Hibernate проверяет их структуру. Готовим данные, выполняем операцию и читаем результат в
+ * отдельных транзакциях. Kafka и базы стенда не используем.
  */
 @Tag("component-integration")
 @Execution(ExecutionMode.SAME_THREAD)
@@ -142,12 +142,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-001. При подготовленном остатке отправляет POST создания корзины. Проверяет, что сохранена
-     * одна пустая открытая корзина; её поля совпадают в ответе, SQL и последующем GET.
-     * Component-Integration (PostgreSQL в контейнере). Читаем корзину после POST. Если сервис только выдал UUID,
-     * следующая транзакция не найдёт этой корзины.
+     * STORE-API-DB-001. Component-Integration (PostgreSQL в контейнере). Покупатель открывает новую корзину. По
+     * номеру из ответа ищем её в базе и запрашиваем ещё раз через API. Если магазин выдал номер, но не сохранил
+     * корзину, покупатель не сможет ей воспользоваться.
      */
-    @Test @DisplayName("STORE-API-DB-001: созданная корзина сохраняется открытой с версией 0")
+    @Test @DisplayName("STORE-API-DB-001: Новая корзина пуста, открыта и имеет версию 0")
     void createsCart() throws Exception {
         var response = mvc.perform(post("/stores/" + storeId + "/carts")).andExpect(status().isCreated()).andReturn();
         Cart created = read(response, Cart.class);
@@ -161,12 +160,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-002. Через JPA создаёт корзину с двумя единицами товара по 120.00 рублей. Запрашивает её
-     * через GET и проверяет поля позиции и сумму 240.00 рублей.
-     * Component-Integration (PostgreSQL в контейнере). Записываем две единицы по 120 ₽ в обход API. Если запрос
-     * потеряет строку корзины при соединении с остатками, GET не вернёт 240 ₽.
+     * STORE-API-DB-002. Component-Integration (PostgreSQL в контейнере). В корзине два куска мыла по 120 ₽.
+     * Запрашиваем корзину и ждём одну строку на 240 ₽. Если запрос не найдёт цену по коду товара, сумма
+     * окажется неверной.
      */
-    @Test @DisplayName("STORE-API-DB-002: корзина из JPA читается с позицией и точной суммой")
+    @Test @DisplayName("STORE-API-DB-002: Две единицы по 120 ₽ дают сумму корзины 240 ₽")
     void readsPreparedCart() throws Exception {
         insertCart(); insertLine(2);
         Cart cart = read(mvc.perform(get(cartPath())).andExpect(status().isOk()).andReturn(), Cart.class);
@@ -177,12 +175,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-003. Для корзины версии 0 отправляет PUT с количеством 3. Проверяет ответ и БД: в корзине
-     * три единицы, версия стала 1, доступный остаток остался 10.
-     * Component-Integration (PostgreSQL в контейнере). Читаем количество, версию и остаток отдельно от ответа PUT.
-     * Увидим лишнее списание, если в наличии осталось 7 вместо 10.
+     * STORE-API-DB-003. Component-Integration (PostgreSQL в контейнере). Покупатель кладёт в корзину три куска
+     * мыла из десяти. Сверяем запись в корзине и остаток в магазине. Если товар по ошибке зарезервировали, в
+     * продаже останется семь вместо десяти. У корзины должна быть версия 1.
      */
-    @Test @DisplayName("STORE-API-DB-003: изменение количества позиции фиксируется без резервирования остатка")
+    @Test @DisplayName("STORE-API-DB-003: В корзине три единицы, в продаже остаются все десять")
     void updatesLine() throws Exception {
         insertCart();
         Cart cart = read(mvc.perform(put(cartPath()+"/items/"+stockId).contentType("application/json").content(mapper.writeValueAsString(new PutItem(3,0)))).andExpect(status().isOk()).andReturn(),Cart.class);
@@ -192,12 +189,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-004. Для корзины с подготовленной позицией отправляет DELETE. Проверяет пустой состав
-     * ответа, удаление строки из БД и сохранение прежнего остатка товара.
-     * Component-Integration (PostgreSQL в контейнере). Считаем строки после DELETE. Пустая корзина в ответе может
-     * скрыть оставшуюся в таблице позицию.
+     * STORE-API-DB-004. Component-Integration (PostgreSQL в контейнере). Покупатель убирает последний товар из
+     * корзины. Проверяем, что строка исчезла из таблицы, версия выросла на единицу, а остаток не изменился.
+     * Иначе при следующем открытии товар может вернуться.
      */
-    @Test @DisplayName("STORE-API-DB-004: удаление позиции фиксируется с однократным увеличением версии")
+    @Test @DisplayName("STORE-API-DB-004: После удаления товара корзина пуста, её версия выросла на единицу")
     void deletesLine() throws Exception {
         insertCart(); insertLine(2);
         Cart cart = read(mvc.perform(delete(cartPath()+"/items/"+stockId).param("expectedCartVersion","0")).andExpect(status().isOk()).andReturn(),Cart.class);
@@ -206,36 +202,33 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-005. Запрашивает неизвестную корзину через GET. Проверяет {@code NOT_FOUND} и отсутствие
-     * новой строки корзины в БД.
-     * Component-Integration (PostgreSQL в контейнере). После GET проверяем таблицу корзин. Если чтение создало
-     * пустую корзину, найдём её даже при ответе 404.
+     * STORE-API-DB-005. Component-Integration (PostgreSQL в контейнере). Покупатель открывает корзину по
+     * неизвестному номеру. Ждём 404. Проверяем в таблице корзин, что при поиске магазин не создал новую корзину
+     * с таким номером.
      */
-    @Test @DisplayName("STORE-API-DB-005: чтение отсутствующей корзины не создаёт строку")
+    @Test @DisplayName("STORE-API-DB-005: Запрос по неизвестному номеру не создаёт корзину")
     void rejectsMissingCart() throws Exception {
         mvc.perform(get(cartPath())).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
         assertThat(readDb(() -> carts.existsById(cartId) ? 1 : 0)).isZero();
     }
 
     /**
-     * STORE-API-DB-006. Отправляет PUT для неизвестной корзины. Проверяет {@code NOT_FOUND} и отсутствие
-     * созданных позиций корзины.
-     * Component-Integration (PostgreSQL в контейнере). После PUT ищем позицию. Так увидим запись по неизвестному
-     * номеру корзины, даже если API вернул 404.
+     * STORE-API-DB-006. Component-Integration (PostgreSQL в контейнере). Пытаемся положить товар в корзину,
+     * которой нет. После ответа 404 ищем её позиции в базе. Если магазин всё же записал товар, у него не будет
+     * корзины.
      */
-    @Test @DisplayName("STORE-API-DB-006: изменение отсутствующей корзины отклоняется без записи позиции")
+    @Test @DisplayName("STORE-API-DB-006: В несуществующую корзину нельзя добавить товар")
     void rejectsMissingUpdate() throws Exception {
         mvc.perform(put(cartPath()+"/items/"+stockId).contentType("application/json").content(mapper.writeValueAsString(new PutItem(2,0)))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
         assertThat(lineCount()).isZero(); assertThat(stockQuantity()).isEqualTo(10);
     }
 
     /**
-     * STORE-API-DB-007. Из существующей пустой корзины пытается удалить отсутствующую позицию. Проверяет
-     * {@code NOT_FOUND} и сохранение версии 0.
-     * Component-Integration (PostgreSQL в контейнере). Читаем версию после отказа. Если DELETE повысил её с 0 до 1,
-     * следующий запрос покупателя получит ложный конфликт.
+     * STORE-API-DB-007. Component-Integration (PostgreSQL в контейнере). Покупатель удаляет товар из пустой
+     * корзины. После ответа 404 проверяем в базе версию 0. Если она вырастет, следующее изменение покупателя не
+     * пройдёт.
      */
-    @Test @DisplayName("STORE-API-DB-007: удаление отсутствующей позиции сохраняет версию корзины")
+    @Test @DisplayName("STORE-API-DB-007: Попытка убрать товар из пустой корзины не меняет её версию")
     void rejectsMissingDelete() throws Exception {
         insertCart();
         mvc.perform(delete(cartPath()+"/items/"+stockId).param("expectedCartVersion","0")).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
@@ -243,12 +236,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-008. Отправляет PUT с количеством 0. Проверяет {@code VALIDATION_ERROR}: позиция не
-     * создаётся, версия корзины и остаток товара не меняются.
-     * Component-Integration (PostgreSQL в контейнере). Проверяем, что после PUT с нулём нет позиции, версия
-     * осталась 0 и все 10 единиц на месте. Ответ 400 этого не показывает.
+     * STORE-API-DB-008. Component-Integration (PostgreSQL в контейнере). Покупатель указал нулевое количество.
+     * Магазин должен вернуть 400. Проверяем в базе, что корзина по-прежнему пуста, её версия равна 0 и все
+     * десять единиц остались в продаже.
      */
-    @Test @DisplayName("STORE-API-DB-008: нулевое количество отклоняется без изменения корзины")
+    @Test @DisplayName("STORE-API-DB-008: При нулевом количестве магазин оставляет корзину и остаток без изменений")
     void rejectsInvalidQuantity() throws Exception {
         insertCart();
         mvc.perform(put(cartPath()+"/items/"+stockId).contentType("application/json").content(mapper.writeValueAsString(new PutItem(0,0)))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
@@ -256,12 +248,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-009. Через JPA задаёт две единицы товара и версию корзины 1. Отправляет PUT с ожидаемой
-     * версией 0 и проверяет конфликт; количество и версия остаются прежними.
-     * Component-Integration (PostgreSQL в контейнере). Готовим версию 1 и отправляем версию 0. Повторное чтение
-     * обнаружит, если вместе с ответом 409 сервис затёр чужое изменение.
+     * STORE-API-DB-009. Component-Integration (PostgreSQL в контейнере). В корзине версии 1 уже два куска мыла.
+     * Покупатель со старой страницы просит три и передаёт версию 0. После ответа 409 читаем корзину заново. В
+     * ней должны остаться два куска мыла и прежняя версия 1.
      */
-    @Test @DisplayName("STORE-API-DB-009: устаревшая версия отклоняется без изменения позиции")
+    @Test @DisplayName("STORE-API-DB-009: Запрос со старой версией не меняет количество товара")
     void rejectsStaleVersion() throws Exception {
         insertCart(); insertLine(2); writeDb(() -> carts.findById(cartId).orElseThrow().setVersion(1));
         mvc.perform(put(cartPath()+"/items/"+stockId).contentType("application/json").content(mapper.writeValueAsString(new PutItem(3,0)))).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CART_VERSION_CONFLICT"));
@@ -270,12 +261,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-010. Через JPA меняет количество товара в корзине с 2 на 3 и устанавливает версию 1. GET
-     * должен вернуть новый состав и соответствующую сумму.
-     * Component-Integration (PostgreSQL в контейнере). Меняем строку в обход API. Если GET вернёт старые данные,
-     * увидим 240 ₽ вместо 360 ₽.
+     * STORE-API-DB-010. Component-Integration (PostgreSQL в контейнере). В базе меняем количество с двух на три
+     * и повышаем версию корзины до 1. Запрашиваем её через API. Если магазин вернёт старый состав, покупатель
+     * увидит 240 ₽ вместо 360 ₽.
      */
-    @Test @DisplayName("STORE-API-DB-010: прямое изменение позиции становится видимым при чтении")
+    @Test @DisplayName("STORE-API-DB-010: После изменения количества в базе корзина стоит 360 ₽ вместо 240 ₽")
     void readsDirectlyUpdatedLine() throws Exception {
         insertCart(); insertLine(2);
         writeDb(() -> items.findById(new CartItemId(cartId, stockId)).orElseThrow().setQuantity(3)); writeDb(() -> carts.findById(cartId).orElseThrow().setVersion(1));
@@ -285,12 +275,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-011. Удаляет позицию корзины через JPA. GET должен вернуть пустой список позиций и нулевую
-     * сумму.
-     * Component-Integration (PostgreSQL в контейнере). Удаляем строку в обход API. Если GET вернёт 240 ₽ вместо 0 ₽,
-     * он читает старый состав.
+     * STORE-API-DB-011. Component-Integration (PostgreSQL в контейнере). Удаляем из базы единственную строку
+     * корзины с двумя товарами по 120 ₽. При следующем запросе покупатель должен получить пустую корзину с
+     * суммой 0 ₽. Сумма 240 ₽ покажет, что магазин вернул старые данные.
      */
-    @Test @DisplayName("STORE-API-DB-011: прямое удаление позиции становится видимым при чтении")
+    @Test @DisplayName("STORE-API-DB-011: После удаления последней позиции из базы корзина пуста и стоит 0 ₽")
     void readsDirectlyDeletedLine() throws Exception {
         insertCart(); insertLine(2); writeDb(() -> items.deleteById(new CartItemId(cartId, stockId)));
         Cart cart = read(mvc.perform(get(cartPath())).andExpect(status().isOk()).andReturn(),Cart.class);
@@ -298,12 +287,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-012. При подготовленных поставке и остатке запрашивает каталог. Проверяет свой товар:
-     * доступно 10 единиц, цена 120.00 рублей.
-     * Component-Integration (PostgreSQL в контейнере). Задаём 10 единиц по 120 ₽. По UUID проверяем, что запрос
-     * каталога вернул цену и остаток именно этого товара.
+     * STORE-API-DB-012. Component-Integration (PostgreSQL в контейнере). В магазине десять кусков мыла по 120 ₽.
+     * Ищем в каталоге именно ту позицию, которую записали в базу. Так проверяем, что магазин вернул её цену,
+     * название и остаток.
      */
-    @Test @DisplayName("STORE-API-DB-012: каталог возвращает все поля подготовленного остатка")
+    @Test @DisplayName("STORE-API-DB-012: В каталоге десять кусков мыла по 120 ₽")
     void readsPreparedCatalog() throws Exception {
         Catalog catalog = read(mvc.perform(get("/stores/"+storeId+"/catalog")).andExpect(status().isOk()).andReturn(),Catalog.class);
         assertThat(catalog.storeId()).isEqualTo(storeId);
@@ -311,12 +299,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-013. Оформляет корзину с тремя единицами через POST. Проверяет списание товара, закрытие
-     * корзины и сохранение заявки, доступной для чтения. Kafka в этом тесте не отправляет событие.
-     * Component-Integration (PostgreSQL в контейнере). Связываем расход 3, заявку и событие на 360 ₽. Если остались
-     * 7 единиц, а запись для отправки потеряна, одного ответа 202 недостаточно.
+     * STORE-API-DB-013. Component-Integration (PostgreSQL в контейнере). Покупатель оформил покупку трёх кусков
+     * мыла по 120 ₽. После ответа 202 проверяем, что корзина закрыта, в продаже осталось семь единиц, а в базе
+     * есть и списание, и заявка, и сообщение на 360 ₽. Сам ответ не гарантирует, что запись в очередь прошла.
      */
-    @Test @DisplayName("STORE-API-DB-013: оформление сохраняет заявку и расход в одной транзакции")
+    @Test @DisplayName("STORE-API-DB-013: После покупки в базе есть заявка, одно списание и сообщение на 360 ₽")
     void acceptsCart() throws Exception {
         insertCart(); insertLine(3);
         var response = mvc.perform(post(cartPath()+"/submit").header("Idempotency-Key","checkout-1").contentType("application/json").content(mapper.writeValueAsString(new SubmitInput(0)))).andExpect(status().isAccepted()).andReturn();
@@ -334,12 +321,11 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-API-DB-014. Повторяет оформление с теми же телом и ключом. Проверяет совпадение принятой заявки,
-     * одно движение расхода и однократное уменьшение остатка.
-     * Component-Integration (PostgreSQL в контейнере). Читаем расходы. Одинаковый номер заявки в двух ответах может
-     * скрыть второе списание трёх единиц.
+     * STORE-API-DB-014. Component-Integration (PostgreSQL в контейнере). Магазин дважды получает одну заявку с
+     * тем же ключом. Кроме номера в ответах сверяем записи в базе. Должны остаться одна заявка, одно списание
+     * трёх единиц, одно событие и семь единиц в продаже.
      */
-    @Test @DisplayName("STORE-API-DB-014: повтор оформления возвращает ту же заявку без нового расхода")
+    @Test @DisplayName("STORE-API-DB-014: При повторе магазин возвращает прежнюю заявку и не списывает товар ещё раз")
     void replaysAcceptedCart() throws Exception {
         insertCart(); insertLine(3);
         var response = mvc.perform(post(cartPath()+"/submit").header("Idempotency-Key","checkout-1").contentType("application/json").content(mapper.writeValueAsString(new SubmitInput(0)))).andExpect(status().isAccepted()).andReturn();
@@ -354,10 +340,9 @@ class StoreApiDatabaseTest {
         assertThat(read(mvc.perform(get("/stores/"+storeId+"/submissions/"+accepted.submissionId())).andExpect(status().isOk()).andReturn(),Submission.class)).isEqualTo(accepted);
     }
     /**
-     * STORE-API-DB-015. При наличии товара только в Москве запрашивает настройки сайта.
-     * Список должен включать и пустой петербургский магазин, а каталог S-2 не должен видеть товар S-1.
-     * Component-Integration (PostgreSQL в контейнере). Заполняем только S-1. Если список магазинов строится по
-     * остаткам, пустой S-2 исчезнет.
+     * STORE-API-DB-015. Component-Integration (PostgreSQL в контейнере). Товар есть только в Москве. Если
+     * загружать список магазинов по остаткам, Петербург пропадёт из списка. Оба магазина должны быть доступны
+     * для выбора, а каталог Петербурга должен остаться пустым.
      */
     @Test
     void showsBothStoresRegardlessOfStock() throws Exception {
@@ -371,10 +356,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-012. У пустого S-2 нет зависимых строк. Удаление должно отклоняться именно
-     * защитой справочника. Тест в любом случае отменяет свою транзакцию.
-     * Component-Integration (PostgreSQL в контейнере). Удаляем пустой S-2. Здесь нет зависимых строк, поэтому отказ
-     * показывает работу защиты справочника.
+     * STORE-JPA-012. Component-Integration (PostgreSQL в контейнере). В петербургском магазине ещё нет товаров.
+     * Пробуем удалить его через JPA. Ждём код 23514 от триггера, который запрещает менять список магазинов.
+     * После отката проверяем, что в базе по-прежнему есть и Москва, и Петербург.
      */
     @Test
     void protectsStoreWithoutStock() {
@@ -439,10 +423,9 @@ class StoreApiDatabaseTest {
     private int stockQuantity() { return readDb(() -> stocks.findById(stockId).orElseThrow().getAvailableQuantity()); }
 
     /**
-     * STORE-JPA-001. Получает новую дорогую поставку раньше старой; повторяет событие и ту же поставку
-     * с новым eventId. Проверяет два прихода, один остаток и сохранение более новой цены.
-     * Component-Integration (PostgreSQL в контейнере). Применяем поставку № 3 раньше № 2. Ждём 15 единиц по 240 ₽.
-     * Цена 120 ₽ выдаст ошибку порядка, лишнее движение выдаст повторный приход.
+     * STORE-JPA-001. Component-Integration (PostgreSQL в контейнере). В продаже десять единиц. К ним добавляем
+     * две по 240 ₽ из поставки № 3, потом три по 120 ₽ из опоздавшей поставки № 2. Повторяем № 3 с прежним и
+     * новым eventId. После обоих повторов ждём 15 единиц по 240 ₽ и только две записи о движении товара.
      */
     @Test
     void appliesDeliveriesOnceWithoutRevertingPrice() {
@@ -467,9 +450,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-011. Принимает новый продукт: persist/flush сохраняют приход до остатка и движения с внешними ключами.
-     * Component-Integration (PostgreSQL в контейнере). Если Hibernate запишет движение раньше прихода, внешний ключ
-     * не даст вставить строку. Подмена хранилища скроет ошибку порядка.
+     * STORE-JPA-011. Component-Integration (PostgreSQL в контейнере). Магазин впервые принимает четыре упаковки
+     * сока. Проверяем, что Hibernate записал приход до остатка и движения товара. Если поменять порядок
+     * вставок, PostgreSQL отклонит запись по внешнему ключу.
      */
     @Test
     void createsInventoryForNewProduct() {
@@ -497,9 +480,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-002. Дважды принимает неверный JSON с теми же координатами; диагностика сохраняется один раз.
-     * Component-Integration (PostgreSQL в контейнере). Дважды передаём одни координаты и считаем строки. Два вызова
-     * должны оставить одну запись и пройти без ошибки уникальности.
+     * STORE-JPA-002. Component-Integration (PostgreSQL в контейнере). Магазин дважды получает из одной позиции
+     * Kafka сообщение с ошибкой в JSON. В базе должна остаться одна запись об ошибке. Проверяем, что повтор
+     * прошёл без нарушения уникальности.
      */
     @Test
     void deduplicatesDiagnosticCoordinates() {
@@ -514,9 +497,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-003. Оформляет 11 единиц при остатке 10; отказ не создаёт принятие, расход или outbox.
-     * Component-Integration (PostgreSQL в контейнере). Ищем следы покупки 11 единиц из 10. Увидим частичное
-     * списание или запись в очереди даже при верном отказе.
+     * STORE-JPA-003. Component-Integration (PostgreSQL в контейнере). В корзине 11 единиц, в магазине осталось
+     * 10. После отказа в оформлении сверяем остаток и ищем записи о покупке. Магазин не должен ни списать
+     * товар, ни сохранить заявку или сообщение для отправки.
      */
     @Test
     void insufficientStockLeavesNoAcceptanceWrites() {
@@ -532,10 +515,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-004. Сохраняет принятие, расход, outbox и закрытие, затем нарушает UNIQUE расхода после flush/clear.
-     * Ошибка БД откатывает уже отправленные SQL и изменения управляемых сущностей одной транзакции.
-     * Component-Integration (PostgreSQL в контейнере). Нарушаем UNIQUE после отправки SQL. Если часть изменений уже
-     * зафиксирована отдельно, после отката увидим её в таблицах.
+     * STORE-JPA-004. Component-Integration (PostgreSQL в контейнере). При оформлении дважды записываем один
+     * расход. PostgreSQL отклоняет вторую запись из-за ограничения UNIQUE. Проверяем, что откат отменил и те
+     * изменения, которые Hibernate уже отправил в базу, включая закрытие корзины.
      */
     @Test
     void flushFailureRollsBackEveryAcceptanceWrite() {
@@ -562,10 +544,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-005. Две корзины одновременно оформляют последнюю единицу в отдельных транзакциях.
-     * Один запрос принимается, второй получает нехватку; отрицательного и двойного расхода нет.
-     * Component-Integration (PostgreSQL в контейнере). Держим последнюю единицу под блокировкой, пока обе покупки
-     * её ждут. После снятия блокировки пройти должна только одна.
+     * STORE-JPA-005. Component-Integration (PostgreSQL в контейнере). Два покупателя хотят купить последний
+     * кусок мыла. Блокируем строку остатка и ждём, пока оба запроса встанут в очередь. Снимаем блокировку.
+     * Один покупатель получает товар, второму магазин отказывает. В базе должно остаться одно списание.
      */
     @Test
     void concurrentCheckoutHasOneWinnerForLastUnit() throws Exception {
@@ -595,9 +576,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-006. Два одновременных одинаковых запроса получают одну заявку и один расход.
-     * Component-Integration (PostgreSQL в контейнере). Блокируем корзину и ждём, пока оба запроса попытаются её
-     * захватить. Если после снятия блокировки каждый спишет по 3, останется 4 единицы вместо 7.
+     * STORE-JPA-006. Component-Integration (PostgreSQL в контейнере). Блокируем корзину, пока оба запроса на
+     * покупку трёх единиц с одним ключом не окажутся в очереди. Сравниваем номера заявок и остаток после снятия
+     * блокировки. Если магазин дважды спишет товар, останется четыре единицы вместо семи.
      */
     @Test
     void concurrentSameKeyReturnsOneSubmission() throws Exception {
@@ -620,10 +601,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-007. Первый работник держит строку outbox под блокировкой; второй пропускает её,
-     * не ждёт освобождения и не получает событие. После commit событие снова доступно.
-     * Component-Integration (PostgreSQL в контейнере). Одна транзакция держит событие. Вторая должна сразу
-     * пропустить его. Без SKIP LOCKED она зависнет в ожидании первой.
+     * STORE-JPA-007. Component-Integration (PostgreSQL в контейнере). Один отправитель заблокировал сообщение о
+     * покупке. Второй должен сразу пропустить эту строку. После завершения первой транзакции сообщение снова
+     * доступно. Так проверяем работу SKIP LOCKED.
      */
     @Test
     void outboxSkipsRowLockedByAnotherTransaction() throws Exception {
@@ -657,10 +637,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-008. Истёкшую попытку получает новый владелец; подтверждение старого токена не меняет статус.
-     * Повтор захвата не списывает товар; публикация новым токеном сохраняет PUBLISHED в новом контексте.
-     * Component-Integration (PostgreSQL в контейнере). Отдаём событие второму отправителю. Если UPDATE не сверит
-     * токен, первый отправитель ошибочно отметит его как опубликованное.
+     * STORE-JPA-008. Component-Integration (PostgreSQL в контейнере). Первый отправитель не успел подтвердить
+     * отправку в срок. Сообщение получил второй. Проверяем, что запоздалый ответ первого не изменил статус.
+     * Только подтверждение второго переводит заявку в PUBLISHED. Товар списан один раз.
      */
     @Test
     void expiredLeaseRejectsStaleAcknowledgement() {
@@ -684,9 +663,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-009. Отказ отправки освобождает токен и назначает backoff без повторного списания.
-     * Component-Integration (PostgreSQL в контейнере). Повторно забираем событие после ошибки. Сверяем срок
-     * повтора, идентификатор и тело, чтобы заметить потерю или подмену заявки.
+     * STORE-JPA-009. Component-Integration (PostgreSQL в контейнере). Отправить сообщение о покупке не удалось.
+     * Проверяем в базе, что через секунду можно повторить отправку с тем же номером события и теми же данными.
+     * Расход остаётся один.
      */
     @Test
     void failedSendSchedulesRetryWithoutNewExpense() {
@@ -709,11 +688,10 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * STORE-JPA-010. Первое оформление держит незакоммиченный UNIQUE ключ; другая корзина с отдельным
-     * остатком доходит до конфликтующей вставки. После commit победителя Hibernate выдаёт 23505,
-     * проигравшая транзакция откатывается, а чтение в REQUIRES_NEW возвращает IDEMPOTENCY_KEY_REUSED.
-     * Component-Integration (PostgreSQL в контейнере). Сталкиваем две вставки с одним ключом. После ошибки 23505
-     * прежняя транзакция прервана, прочитать победителя можно только в новой.
+     * STORE-JPA-010. Component-Integration (PostgreSQL в контейнере). Два покупателя оформляют разные корзины с
+     * одним ключом. Второй запрос ждёт, пока база сохранит первую заявку. После ошибки уникальности 23505
+     * магазин должен найти первую заявку в новой транзакции и вернуть IDEMPOTENCY_KEY_REUSED. Товар второго
+     * покупателя остаётся в продаже.
      */
     @Test
     void uniqueKeyRaceRollsBackAndReadsWinnerInNewTransaction() throws Exception {
@@ -780,8 +758,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * К3. Component-Integration (PostgreSQL в контейнере). Принимаем 3 единицы, затем присылаем 7 под тем же
-     * номером. Ждём запись о конфликте, одно движение и остаток 13.
+     * К3. Component-Integration (PostgreSQL в контейнере). К десяти единицам добавили три. Под тем же номером
+     * поставки пришло сообщение уже о семи единицах. Проверяем, что магазин записал причину конфликта, а в базе
+     * остались один приход по этой поставке и 13 единиц товара.
      */
     @Test
     void conflictingReceiptDoesNotChangeInventory() {
@@ -799,8 +778,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * Р2. Component-Integration (PostgreSQL в контейнере). Две корзины берут по 5 из 5. В первой меняем 2 на 5,
-     * затем просим 6. После отказа в обеих по 5, у первой версия 2, на складе 5.
+     * Р2. Component-Integration (PostgreSQL в контейнере). В продаже пять единиц. Один покупатель меняет
+     * количество с двух на пять, второй тоже кладёт в корзину пять. Первый пробует взять шесть. После отказа в
+     * обеих корзинах по пять, у первой версия 2, а в продаже всё ещё пять.
      */
     @Test
     void independentCartsCanEachHoldTheFullStock() {
@@ -826,8 +806,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * Р4. Component-Integration (PostgreSQL в контейнере). Блокируем корзину до прихода двух записей с версией 0.
-     * Принята одна. Версия 1 и количество 2 или 4 должны соответствовать победителю.
+     * Р4. Component-Integration (PostgreSQL в контейнере). Пока корзина заблокирована, два запроса с версией 0
+     * пытаются изменить количество товара. В одном запросе две единицы, в другом четыре. Принимаем только одно
+     * изменение. Сверяем, что в базе версия 1 и количество из принятого запроса.
      */
     @Test
     void concurrentChangesAcceptOnlyOneVersion() throws Exception {
@@ -851,8 +832,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * О2. Component-Integration (PostgreSQL в контейнере). Второй покупатель забирает весь рис. После отказа
-     * первому сверяем оба остатка. В расходах должна остаться только покупка риса.
+     * О2. Component-Integration (PostgreSQL в контейнере). В корзине мыло и рис. Другой покупатель забирает
+     * весь рис. Если магазин спишет мыло до отказа, в продаже останется семь кусков вместо десяти. Сверяем оба
+     * остатка и проверяем, что в расходах есть только покупка риса.
      */
     @Test
     void shortageOfOneProductRejectsTheEntireCart() throws Exception {
@@ -885,8 +867,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * О4. Component-Integration (PostgreSQL в контейнере). Запрещаем вставку в очередь событий. Если списание
-     * прошло отдельной транзакцией, после ошибки останется 7 единиц вместо 10.
+     * О4. Component-Integration (PostgreSQL в контейнере). Покупатель берёт три единицы из десяти. Имитируем
+     * сбой при записи сообщения о заявке в store_outbox. Если списание прошло в отдельной транзакции, останется
+     * семь единиц. После отката ждём все десять и открытую корзину без заявки.
      */
     @Test
     void rejectedOutboxWriteRollsBackCheckout() {
@@ -911,8 +894,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * О5. Component-Integration (PostgreSQL в контейнере). Изменяем корзину до версии 1 и оформляем версию 0. После
-     * 409 проверяем прежние 10 единиц, отсутствие заявки, расхода и события.
+     * О5. Component-Integration (PostgreSQL в контейнере). Покупатель изменил корзину до версии 1, но пытается
+     * оформить покупку с версией 0. После ответа 409 проверяем в базе версию 1 и все десять единиц. Заявки,
+     * расхода и сообщения быть не должно.
      */
     @Test
     void staleCheckoutCannotSpendStock() throws Exception {
@@ -929,8 +913,10 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * Д2. Component-Integration (PostgreSQL в контейнере). Сохраняем покупку и меняем только версию или только
-     * ключ. Проверяем причину отказа и один расход. Два ответа 409 этого не докажут.
+     * Д2. Component-Integration (PostgreSQL в контейнере). После покупки меняем в запросе только версию или
+     * только ключ. При старом ключе и новой версии ждём IDEMPOTENCY_KEY_REUSED, при новом ключе для закрытой
+     * корзины ждём CART_ALREADY_SUBMITTED. В базе в обоих случаях должна остаться одна заявка и одно списание.
+     *
      * @param key исходный либо новый ключ
      * @param version версия, указанная при повторе
      * @param code ожидаемая причина конфликта
@@ -952,8 +938,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * К5. Component-Integration (PostgreSQL в контейнере). Создаём заявку в S-1. Чужие корзина, заявка и товар
-     * недоступны в S-2. Пропущенный фильтр по магазину откроет доступ по UUID.
+     * К5. Component-Integration (PostgreSQL в контейнере). В Петербурге запрашиваем московскую корзину, её
+     * заявку и пробуем добавить московский товар в местную корзину. Если в запросе пропустить код магазина,
+     * данные станут доступны по одному UUID. Ждём три ответа 404 и сверяем данные обоих магазинов.
      */
     @Test
     void hidesCartSubmissionAndStockOfAnotherStore() throws Exception {
@@ -981,8 +968,9 @@ class StoreApiDatabaseTest {
     }
 
     /**
-     * Д4. Component-Integration (PostgreSQL в контейнере). Оформляем покупки в S-1 и S-2 с одним ключом. Если UNIQUE задан
-     * без магазина, вторая покупка не пройдёт. Ждём две заявки и остатки 7 и 3.
+     * Д4. Component-Integration (PostgreSQL в контейнере). Для двух покупок в Москве и Петербурге совпал ключ
+     * запроса. Если в ограничении UNIQUE нет кода магазина, вторая покупка не пройдёт. Ждём две разные заявки.
+     * В Москве должно остаться семь единиц, в Петербурге три.
      */
     @Test
     void scopesCheckoutKeyByStore() {

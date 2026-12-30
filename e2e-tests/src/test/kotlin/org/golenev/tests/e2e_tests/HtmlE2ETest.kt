@@ -31,7 +31,10 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
-/** Проверяет переоценку остатка, продажу последней единицы и повтор оформления в браузере с независимым чтением STORE. */
+/**
+ * Проверяем, что увидит покупатель, если изменится цена, закончится товар или не придёт подтверждение
+ * покупки. Остатки и списания сверяем с базой магазина.
+ */
 @Epic("Учебный магазин")
 @Feature("Остатки и оформление корзины")
 class HtmlE2ETest {
@@ -55,44 +58,44 @@ class HtmlE2ETest {
     }
 
     /**
-     * Новая поставка меняет цену открытой корзины. После оформления ещё одна поставка не должна изменить принятую сумму.
-     * E2E. Здесь мы повторяем поставку через браузер. Только так увидим, если страница покажет новую цену и для уже
-     * оформленной покупки.
+     * E2E. Покупатель положил в корзину два кабеля по 120 ₽. После новой поставки в корзине уже 480 ₽.
+     * Оформляем покупку и снова меняем цену. На странице должна остаться сумма заявки 480 ₽, хотя кабель теперь
+     * стоит 360 ₽.
      */
     @Test
     @AllureId("150")
-    @DisplayName("Пополнение меняет цену всего остатка и открытой корзины, оформленная сумма сохраняется")
+    @DisplayName("Новая поставка меняет сумму в открытой корзине, а цена оформленной покупки остаётся прежней")
     fun priceSnapshot() {
         val product = prepareCartTemplate(quantity = 2)
         val stockId = catalogPage.stockItemId(product)
-        step("Проверяем первоначальную сумму открытой корзины 240 рублей") { catalogPage.checkTotal("240.00") }
-        step("Заводим новую поставку пяти единиц того же товара $product по 200 рублей") {
+        step("В корзине два кабеля по 120 ₽ на сумму 240 ₽") { catalogPage.checkTotal("240.00") }
+        step("Поставляем ещё пять кабелей $product по 200 ₽") {
             supplierPage.open()
             supplierPage.newDelivery()
             supplierPage.fill(product, 5, "200.00", "Кабель", "Пополнение")
             supplierPage.send()
             supplierPage.checkPosted()
         }
-        step("Проверяем десять единиц на прежней позиции по 240 рублей и сумму корзины 480 рублей") {
+        step("Проверяем новую цену 240 ₽ для всех десяти кабелей и сумму корзины 480 ₽") {
             catalogPage.open()
             catalogPage.awaitProduct(product, 10, "240.00")
             catalogPage.stockItemId(product).shouldBe(stockId)
             catalogPage.checkTotal("480.00")
         }
-        step("Оформляем покупку двух единиц и проверяем остаток восьми") {
+        step("Покупаем два кабеля и проверяем, что осталось восемь") {
             catalogPage.submit()
             catalogPage.checkPublished()
             catalogPage.awaitProduct(product, 8, "240.00")
             catalogPage.checkTotal("480.00")
         }
-        step("Пополняем остаток ещё на одну единицу товара $product по 300 рублей") {
+        step("Поставляем ещё один кабель $product по 300 ₽") {
             supplierPage.open()
             supplierPage.newDelivery()
             supplierPage.fill(product, 1, "300.00", "Кабель", "После покупки")
             supplierPage.send()
             supplierPage.checkPosted()
         }
-        step("Проверяем девять единиц по 360 рублей и прежнюю сумму принятой заявки 480 рублей") {
+        step("Проверяем, что в каталоге девять кабелей по 360 ₽, а сумма покупки осталась 480 ₽") {
             catalogPage.open()
             catalogPage.awaitProduct(product, 9, "360.00")
             catalogPage.stockItemId(product).shouldBe(stockId)
@@ -104,26 +107,25 @@ class HtmlE2ETest {
     }
 
     /**
-     * Выкупаем все пять единиц товара. В STORE остаётся ноль, новая открытая корзина не позволяет купить товар повторно.
-     * E2E. Здесь мы открываем новую корзину в браузере, потому что нулевой остаток в БД сам по себе не блокирует
-     * кнопку добавления.
+     * E2E. Покупатель забрал последние пять кабелей. Открываем новую корзину в браузере и проверяем, что
+     * выбрать количество и нажать «В корзину» нельзя. По одному остатку в базе мы бы этого не узнали.
      */
     @Test
     @AllureId("165")
-    @DisplayName("После выкупа всего остатка товар нельзя добавить в новую корзину")
+    @DisplayName("Распроданный товар нельзя добавить в новую корзину")
     fun sellOut() {
         val product = prepareCartTemplate(quantity = 5)
         val firstCart = catalogPage.cartId(storeId)
-        step("Оформляем все пять единиц товара $product за 600 рублей") {
+        step("Покупаем все пять кабелей $product за 600 ₽") {
             catalogPage.checkTotal("600.00")
             catalogPage.submit()
             catalogPage.checkPublished()
         }
-        step("Проверяем нулевой остаток на витрине и в STORE") {
+        step("Проверяем, что и в каталоге, и в базе магазина осталось 0 кабелей") {
             catalogPage.awaitProduct(product, 0, "120.00")
             InventoryDao.findByStoreAndProduct(storeId, product).shouldNotBeNull().availableQuantity.shouldBe(0)
         }
-        step("Начинаем новую покупку и проверяем, что распроданный товар нельзя положить в корзину") {
+        step("Открываем новую корзину и проверяем, что распроданный товар нельзя добавить") {
             catalogPage.startNewCart()
             catalogPage.cartId(storeId).shouldNotBe(firstCart)
             catalogPage.checkSoldOut(product)
@@ -132,14 +134,14 @@ class HtmlE2ETest {
     }
 
     /**
-     * Покупаем одну единицу из пяти и подменяем только ответ сервера. После перезагрузки браузер
-     * повторяет запрос с прежним ключом и получает номер первой заявки. В STORE остаётся один расход.
-     * E2E. Здесь мы портим ответ и перезагружаем страницу, потому что серверный повтор с готовым ключом скрыл бы
-     * потерю ключа браузером.
+     * E2E. Имитируем ситуацию, когда магазин уже принял заявку и списал один кабель,
+     * но покупатель не увидел подтверждения. Он обновляет страницу. Проверяем, что браузер
+     * повторил запрос с тем же ключом и показал номер первой заявки. Из пяти кабелей осталось четыре.
+     * Если повторить запрос вручную через API, можно пропустить потерю ключа при перезагрузке.
      */
     @Test
     @AllureId("151")
-    @DisplayName("Повтор оформления после потери ответа возвращает ту же заявку и не списывает товар второй раз")
+    @DisplayName("После перезагрузки покупатель видит номер первой заявки, товар списан один раз")
     fun lostResponse() {
         val product = prepareCartTemplate(quantity = 1)
         catalogPage.checkTotal("120.00")
@@ -149,11 +151,11 @@ class HtmlE2ETest {
         val keys = interceptSubmissionKeys(proxy, path) {
             val originalBody = interceptRequestBody(proxy, path) {
                 replaceResponseBody(proxy, path, "{broken") {
-                    step("Отправляем оформление подготовленной корзины") { catalogPage.submit() }
-                    step("Проверяем сообщение о неизвестном результате") { catalogPage.checkUnknownOutcome() }
+                    step("Оформляем покупку одного кабеля за 120 ₽") { catalogPage.submit() }
+                    step("Проверяем, что покупатель видит сообщение «Результат оформления неизвестен»") { catalogPage.checkUnknownOutcome() }
                 }
             }
-            val expense = step("До повтора убеждаемся, что первая заявка уже списала одну единицу") {
+            val expense = step("До перезагрузки проверяем, что магазин уже списал один кабель из пяти") {
                 val rows = StockExpensesDao.findByStockItemId(stockId)
                 rows.shouldHaveSize(1)
                 val row = rows.single()
@@ -163,13 +165,13 @@ class HtmlE2ETest {
                 row
             }
             val repeatedBody = interceptRequestBody(proxy, path) {
-                step("Перезагружаем вкладку с сохранённым оформлением") { catalogPage.reload() }
-                step("Проверяем передачу ранее принятой заявки") {
+                step("Покупатель не увидел подтверждения и обновляет страницу") { catalogPage.reload() }
+                step("Проверяем, что на странице появился номер первой заявки и статус PUBLISHED") {
                     catalogPage.checkPublished()
                     catalogPage.checkSubmissionId(expense.submissionId.toString())
                 }
             }
-            step("Проверяем повтор исходного оформления и единственное списание") {
+            step("Сравниваем оба запроса и проверяем, что в магазине осталось четыре кабеля и одно списание") {
                 JsonUtils.objectMapper.readValue<SubmitCart>(originalBody).shouldBe(SubmitCart(1))
                 repeatedBody.shouldBe(originalBody)
                 catalogPage.awaitProduct(product, 4, "120.00")
@@ -177,7 +179,7 @@ class HtmlE2ETest {
                 StockExpensesDao.findByStockItemId(stockId).shouldBe(listOf(expense))
             }
         }
-        step("Проверяем сохранение ключа оформления при повторе") {
+        step("Сверяем ключи обоих запросов на оформление") {
             keys.shouldHaveSize(2)
             keys.first().shouldNotBeNull().shouldNotBeBlank()
             keys.last().shouldBe(keys.first())
@@ -190,13 +192,13 @@ class HtmlE2ETest {
      */
     private fun prepareCartTemplate(quantity: Int): String {
         val product = UUID.randomUUID().toString()
-        step("Поставляем пять единиц товара $product по 100 рублей в магазин $storeId") {
+        step("Поставляем в магазин $storeId пять кабелей $product по 100 ₽") {
             supplierPage.open()
             supplierPage.fill(product, 5, "100.00", "Кабель", "Первая поставка")
             supplierPage.send()
             supplierPage.checkPosted()
         }
-        step("Проверяем пять единиц по 120 рублей и добавляем в корзину $quantity шт.") {
+        step("Проверяем, что в наличии пять кабелей по 120 ₽, и добавляем в корзину $quantity шт.") {
             catalogPage.open()
             catalogPage.awaitProduct(product, 5, "120.00")
             catalogPage.add(product, quantity, "120.00")
