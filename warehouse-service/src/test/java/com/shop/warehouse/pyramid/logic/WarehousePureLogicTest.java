@@ -14,13 +14,15 @@ import static org.assertj.core.api.Assertions.*;
  * Проверяет допустимые символы и длину идентификатора поставки прямым вызовом кода. HTTP, Spring, БД и
  * Kafka не запускаются.
  */
-@Tag("logic")
+@Tag("unit")
 class WarehousePureLogicTest {
     private final DeliveryCodec codec = new DeliveryCodec(new ObjectMapper());
 
     /**
      * WH-LOGIC-001. Передаёт допустимый идентификатор {@code D-1} через {@code ReflectionUtils}. Ожидает
      * исходную строку без изменений.
+     * Unit / Pure Functions. Здесь мы вызываем только функцию проверки кода, чтобы не спутать ошибку формата с
+     * отсутствием поставки в БД.
      */
     @Test @DisplayName("WH-LOGIC-001: допустимый идентификатор сохраняется")
     void acceptsIdentifier() { assertThat(identifier("D-1")).isEqualTo("D-1"); }
@@ -28,6 +30,8 @@ class WarehousePureLogicTest {
     /**
      * WH-LOGIC-002. Передаёт идентификатор {@code D 1} с пробелом. Проверяет {@code VALIDATION_ERROR}:
      * неверный ввод не исправляется и не принимается.
+     * Unit / Pure Functions. Здесь мы проверяем строку до поиска. Так видно, отклонила ли функция пробел или молча
+     * удалила его.
      */
     @Test @DisplayName("WH-LOGIC-002: пробел в идентификаторе отклоняется")
     void rejectsWhitespace() {
@@ -38,6 +42,8 @@ class WarehousePureLogicTest {
     /**
      * WH-LOGIC-003. Проверяет границу длины идентификатора: 64 допустимых символа принимаются, 65 вызывают
      * ошибку. Внешние системы не используются.
+     * Unit / Pure Functions. Здесь мы ограничиваемся функцией, чтобы отличить её границу в 64 символа от
+     * ограничений столбца БД.
      */
     @Test @DisplayName("WH-LOGIC-003: граница длины 64 символа")
     void checksLengthBoundary() {

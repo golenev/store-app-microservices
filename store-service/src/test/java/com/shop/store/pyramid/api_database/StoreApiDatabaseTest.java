@@ -12,6 +12,8 @@ import com.shop.store.dto.SubmitInput;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.shop.store.entity.*;
 import com.shop.store.repository.jpa.*;
 import com.shop.store.service.GoodsReceiptService;
+import com.shop.store.service.CartService;
 import com.shop.store.service.SubmissionService;
 import com.shop.store.service.SubmissionTransactionService;
 import com.shop.store.codec.ShopCodec;
@@ -66,7 +69,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * подготовка данных и операции сервиса завершают свои транзакции до независимого чтения результата. Kafka
  * и базы Docker Compose не используются.
  */
-@Tag("api-database")
+@Tag("component-integration")
 @Execution(ExecutionMode.SAME_THREAD)
 @Testcontainers
 @WebAppConfiguration
@@ -82,6 +85,7 @@ class StoreApiDatabaseTest {
     @Autowired private CartJpaRepository carts;
     @Autowired private CartItemJpaRepository items;
     @Autowired private GoodsReceiptService goods;
+    @Autowired private CartService cartService;
     @Autowired private SubmissionService submissions;
     @Autowired private SubmissionTransactionService submissionTransactions;
     @Autowired private ShopCodec codec;
@@ -98,10 +102,12 @@ class StoreApiDatabaseTest {
      * В существующем московском магазине создаёт поставку и остаток 10 единиц по 120.00 через JPA.
      * Сценарии выполняются по очереди в отдельной БД класса. Конкурентные операции внутри теста
      * по-прежнему используют разные транзакции.
+     * Первый UUID остатка начинается с 1, чтобы при сортировке в PostgreSQL он шёл раньше второго товара в О2.
      */
     @BeforeEach void prepare() {
         mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        cartId = UUID.randomUUID(); stockId = UUID.randomUUID();
+        cartId = UUID.randomUUID();
+        stockId = UUID.fromString("1" + UUID.randomUUID().toString().substring(1));
         writeDb(() -> {
             receipts.saveAndFlush(ReceiptEntity.builder().storeId(storeId).deliveryId("D-1").deliverySequence(1)
                     .fingerprint("a".repeat(64)).receivedAt(clock.instant()).postedAt(clock.instant())
@@ -116,13 +122,21 @@ class StoreApiDatabaseTest {
      * Оба магазина, созданные миграцией, сохраняются.
      */
     @AfterEach void cleanup() {
+        clearStoreData(storeId);
+    }
+
+    /**
+     * Удаляет данные сценария в отдельной транзакции только из контейнера класса.
+     * @param store код магазина, использованного сценарием. Справочник магазинов сохраняется
+     */
+    private void clearStoreData(String store) {
         writeDb(() -> {
             entities.createQuery("delete from IncomingDiagnosticEntity d where d.topic in :topics")
-                    .setParameter("topics", List.of("invalid-" + storeId, "goods-" + storeId)).executeUpdate();
+                    .setParameter("topics", List.of("invalid-" + store, "goods-" + store)).executeUpdate();
             for (String entity : List.of("OutboxEntity", "StockExpenseEntity", "SubmissionEntity", "CartItemEntity",
                     "CartEntity", "StockMovementEntity", "InventoryEntity", "ProcessedEventEntity", "ReceiptEntity")) {
                 entities.createQuery("delete from " + entity + " e where e.storeId = :store")
-                        .setParameter("store", storeId).executeUpdate();
+                        .setParameter("store", store).executeUpdate();
             }
         });
     }
@@ -130,6 +144,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-001. При подготовленном остатке отправляет POST создания корзины. Проверяет, что сохранена
      * одна пустая открытая корзина; её поля совпадают в ответе, SQL и последующем GET.
+     * Component-Integration (PostgreSQL в контейнере). Читаем корзину после POST. Если сервис только выдал UUID,
+     * следующая транзакция не найдёт этой корзины.
      */
     @Test @DisplayName("STORE-API-DB-001: созданная корзина сохраняется открытой с версией 0")
     void createsCart() throws Exception {
@@ -147,6 +163,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-002. Через JPA создаёт корзину с двумя единицами товара по 120.00 рублей. Запрашивает её
      * через GET и проверяет поля позиции и сумму 240.00 рублей.
+     * Component-Integration (PostgreSQL в контейнере). Записываем две единицы по 120 ₽ в обход API. Если запрос
+     * потеряет строку корзины при соединении с остатками, GET не вернёт 240 ₽.
      */
     @Test @DisplayName("STORE-API-DB-002: корзина из JPA читается с позицией и точной суммой")
     void readsPreparedCart() throws Exception {
@@ -161,6 +179,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-003. Для корзины версии 0 отправляет PUT с количеством 3. Проверяет ответ и БД: в корзине
      * три единицы, версия стала 1, доступный остаток остался 10.
+     * Component-Integration (PostgreSQL в контейнере). Читаем количество, версию и остаток отдельно от ответа PUT.
+     * Увидим лишнее списание, если в наличии осталось 7 вместо 10.
      */
     @Test @DisplayName("STORE-API-DB-003: изменение количества позиции фиксируется без резервирования остатка")
     void updatesLine() throws Exception {
@@ -174,6 +194,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-004. Для корзины с подготовленной позицией отправляет DELETE. Проверяет пустой состав
      * ответа, удаление строки из БД и сохранение прежнего остатка товара.
+     * Component-Integration (PostgreSQL в контейнере). Считаем строки после DELETE. Пустая корзина в ответе может
+     * скрыть оставшуюся в таблице позицию.
      */
     @Test @DisplayName("STORE-API-DB-004: удаление позиции фиксируется с однократным увеличением версии")
     void deletesLine() throws Exception {
@@ -186,6 +208,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-005. Запрашивает неизвестную корзину через GET. Проверяет {@code NOT_FOUND} и отсутствие
      * новой строки корзины в БД.
+     * Component-Integration (PostgreSQL в контейнере). После GET проверяем таблицу корзин. Если чтение создало
+     * пустую корзину, найдём её даже при ответе 404.
      */
     @Test @DisplayName("STORE-API-DB-005: чтение отсутствующей корзины не создаёт строку")
     void rejectsMissingCart() throws Exception {
@@ -196,6 +220,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-006. Отправляет PUT для неизвестной корзины. Проверяет {@code NOT_FOUND} и отсутствие
      * созданных позиций корзины.
+     * Component-Integration (PostgreSQL в контейнере). После PUT ищем позицию. Так увидим запись по неизвестному
+     * номеру корзины, даже если API вернул 404.
      */
     @Test @DisplayName("STORE-API-DB-006: изменение отсутствующей корзины отклоняется без записи позиции")
     void rejectsMissingUpdate() throws Exception {
@@ -206,6 +232,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-007. Из существующей пустой корзины пытается удалить отсутствующую позицию. Проверяет
      * {@code NOT_FOUND} и сохранение версии 0.
+     * Component-Integration (PostgreSQL в контейнере). Читаем версию после отказа. Если DELETE повысил её с 0 до 1,
+     * следующий запрос покупателя получит ложный конфликт.
      */
     @Test @DisplayName("STORE-API-DB-007: удаление отсутствующей позиции сохраняет версию корзины")
     void rejectsMissingDelete() throws Exception {
@@ -217,6 +245,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-008. Отправляет PUT с количеством 0. Проверяет {@code VALIDATION_ERROR}: позиция не
      * создаётся, версия корзины и остаток товара не меняются.
+     * Component-Integration (PostgreSQL в контейнере). Проверяем, что после PUT с нулём нет позиции, версия
+     * осталась 0 и все 10 единиц на месте. Ответ 400 этого не показывает.
      */
     @Test @DisplayName("STORE-API-DB-008: нулевое количество отклоняется без изменения корзины")
     void rejectsInvalidQuantity() throws Exception {
@@ -228,6 +258,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-009. Через JPA задаёт две единицы товара и версию корзины 1. Отправляет PUT с ожидаемой
      * версией 0 и проверяет конфликт; количество и версия остаются прежними.
+     * Component-Integration (PostgreSQL в контейнере). Готовим версию 1 и отправляем версию 0. Повторное чтение
+     * обнаружит, если вместе с ответом 409 сервис затёр чужое изменение.
      */
     @Test @DisplayName("STORE-API-DB-009: устаревшая версия отклоняется без изменения позиции")
     void rejectsStaleVersion() throws Exception {
@@ -240,6 +272,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-010. Через JPA меняет количество товара в корзине с 2 на 3 и устанавливает версию 1. GET
      * должен вернуть новый состав и соответствующую сумму.
+     * Component-Integration (PostgreSQL в контейнере). Меняем строку в обход API. Если GET вернёт старые данные,
+     * увидим 240 ₽ вместо 360 ₽.
      */
     @Test @DisplayName("STORE-API-DB-010: прямое изменение позиции становится видимым при чтении")
     void readsDirectlyUpdatedLine() throws Exception {
@@ -253,6 +287,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-011. Удаляет позицию корзины через JPA. GET должен вернуть пустой список позиций и нулевую
      * сумму.
+     * Component-Integration (PostgreSQL в контейнере). Удаляем строку в обход API. Если GET вернёт 240 ₽ вместо 0 ₽,
+     * он читает старый состав.
      */
     @Test @DisplayName("STORE-API-DB-011: прямое удаление позиции становится видимым при чтении")
     void readsDirectlyDeletedLine() throws Exception {
@@ -264,6 +300,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-012. При подготовленных поставке и остатке запрашивает каталог. Проверяет свой товар:
      * доступно 10 единиц, цена 120.00 рублей.
+     * Component-Integration (PostgreSQL в контейнере). Задаём 10 единиц по 120 ₽. По UUID проверяем, что запрос
+     * каталога вернул цену и остаток именно этого товара.
      */
     @Test @DisplayName("STORE-API-DB-012: каталог возвращает все поля подготовленного остатка")
     void readsPreparedCatalog() throws Exception {
@@ -275,12 +313,19 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-013. Оформляет корзину с тремя единицами через POST. Проверяет списание товара, закрытие
      * корзины и сохранение заявки, доступной для чтения. Kafka в этом тесте не отправляет событие.
+     * Component-Integration (PostgreSQL в контейнере). Связываем расход 3, заявку и событие на 360 ₽. Если остались
+     * 7 единиц, а запись для отправки потеряна, одного ответа 202 недостаточно.
      */
     @Test @DisplayName("STORE-API-DB-013: оформление сохраняет заявку и расход в одной транзакции")
     void acceptsCart() throws Exception {
         insertCart(); insertLine(3);
         var response = mvc.perform(post(cartPath()+"/submit").header("Idempotency-Key","checkout-1").contentType("application/json").content(mapper.writeValueAsString(new SubmitInput(0)))).andExpect(status().isAccepted()).andReturn();
         Submission accepted = read(response,Submission.class);
+        var event = readDb(() -> outbox.findById(accepted.eventId()).orElseThrow());
+        assertThat(event.getSubmissionId()).isEqualTo(accepted.submissionId());
+        assertThat(event.getPublicationStatus()).isEqualTo("PENDING");
+        assertThat(mapper.readTree(event.getPayload()).at("/payload/totalAmount").asText()).isEqualTo("360.00");
+        assertThat(countRows("OutboxEntity")).isOne();
         assertThat(stockQuantity()).isEqualTo(7);
         assertThat(readDb(() -> carts.findById(cartId).orElseThrow().getState())).isEqualTo("SUBMITTED");
         assertThat(readDb(() -> entities.createQuery("select count(s) from SubmissionEntity s where s.storeId = :store", Long.class).setParameter("store", storeId).getSingleResult())).isEqualTo(1);
@@ -291,6 +336,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-014. Повторяет оформление с теми же телом и ключом. Проверяет совпадение принятой заявки,
      * одно движение расхода и однократное уменьшение остатка.
+     * Component-Integration (PostgreSQL в контейнере). Читаем расходы. Одинаковый номер заявки в двух ответах может
+     * скрыть второе списание трёх единиц.
      */
     @Test @DisplayName("STORE-API-DB-014: повтор оформления возвращает ту же заявку без нового расхода")
     void replaysAcceptedCart() throws Exception {
@@ -299,6 +346,7 @@ class StoreApiDatabaseTest {
         Submission accepted = read(response,Submission.class);
         Submission replay = read(mvc.perform(post(cartPath()+"/submit").header("Idempotency-Key","checkout-1").contentType("application/json").content(mapper.writeValueAsString(new SubmitInput(0)))).andExpect(status().isAccepted()).andReturn(),Submission.class);
         assertThat(replay).isEqualTo(accepted);
+        assertThat(countRows("OutboxEntity")).isOne();
         assertThat(stockQuantity()).isEqualTo(7);
         assertThat(readDb(() -> carts.findById(cartId).orElseThrow().getState())).isEqualTo("SUBMITTED");
         assertThat(readDb(() -> entities.createQuery("select count(s) from SubmissionEntity s where s.storeId = :store", Long.class).setParameter("store", storeId).getSingleResult())).isEqualTo(1);
@@ -308,6 +356,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-API-DB-015. При наличии товара только в Москве запрашивает настройки сайта.
      * Список должен включать и пустой петербургский магазин, а каталог S-2 не должен видеть товар S-1.
+     * Component-Integration (PostgreSQL в контейнере). Заполняем только S-1. Если список магазинов строится по
+     * остаткам, пустой S-2 исчезнет.
      */
     @Test
     void showsBothStoresRegardlessOfStock() throws Exception {
@@ -323,6 +373,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-JPA-012. У пустого S-2 нет зависимых строк. Удаление должно отклоняться именно
      * защитой справочника. Тест в любом случае отменяет свою транзакцию.
+     * Component-Integration (PostgreSQL в контейнере). Удаляем пустой S-2. Здесь нет зависимых строк, поэтому отказ
+     * показывает работу защиты справочника.
      */
     @Test
     void protectsStoreWithoutStock() {
@@ -389,6 +441,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-JPA-001. Получает новую дорогую поставку раньше старой; повторяет событие и ту же поставку
      * с новым eventId. Проверяет два прихода, один остаток и сохранение более новой цены.
+     * Component-Integration (PostgreSQL в контейнере). Применяем поставку № 3 раньше № 2. Ждём 15 единиц по 240 ₽.
+     * Цена 120 ₽ выдаст ошибку порядка, лишнее движение выдаст повторный приход.
      */
     @Test
     void appliesDeliveriesOnceWithoutRevertingPrice() {
@@ -397,7 +451,10 @@ class StoreApiDatabaseTest {
         String topic = "goods-" + storeId;
         goods.receive(topic, 0, 1, storeId, codec.json(newer));
         goods.receive(topic, 0, 2, storeId, codec.json(older));
+        assertThat(stockQuantity()).isEqualTo(15);
+        assertThat(readDb(() -> stocks.findById(stockId).orElseThrow().getUnitPrice())).isEqualByComparingTo("240.00");
         goods.receive(topic, 0, 3, storeId, codec.json(newer));
+        assertThat(stockQuantity()).isEqualTo(15);
         GoodsEvent replay = new GoodsEvent(UUID.randomUUID(), newer.eventType(), newer.schemaVersion(),
                 newer.occurredAt(), newer.storeId(), newer.payload());
         goods.receive(topic, 0, 4, storeId, codec.json(replay));
@@ -409,7 +466,11 @@ class StoreApiDatabaseTest {
         assertThat(countRows("ProcessedEventEntity")).isEqualTo(3);
     }
 
-    /** STORE-JPA-011. Принимает новый продукт: persist/flush сохраняют приход до остатка и движения с внешними ключами. */
+    /**
+     * STORE-JPA-011. Принимает новый продукт: persist/flush сохраняют приход до остатка и движения с внешними ключами.
+     * Component-Integration (PostgreSQL в контейнере). Если Hibernate запишет движение раньше прихода, внешний ключ
+     * не даст вставить строку. Подмена хранилища скроет ошибку порядка.
+     */
     @Test
     void createsInventoryForNewProduct() {
         String newProductId = "b1000000-0000-4000-8000-000000000002";
@@ -435,7 +496,11 @@ class StoreApiDatabaseTest {
         assertThat(countRows("ProcessedEventEntity")).isEqualTo(1);
     }
 
-    /** STORE-JPA-002. Дважды принимает неверный JSON с теми же координатами; диагностика сохраняется один раз. */
+    /**
+     * STORE-JPA-002. Дважды принимает неверный JSON с теми же координатами; диагностика сохраняется один раз.
+     * Component-Integration (PostgreSQL в контейнере). Дважды передаём одни координаты и считаем строки. Два вызова
+     * должны оставить одну запись и пройти без ошибки уникальности.
+     */
     @Test
     void deduplicatesDiagnosticCoordinates() {
         String topic = "invalid-" + storeId;
@@ -448,7 +513,11 @@ class StoreApiDatabaseTest {
         assertThat(stockQuantity()).isEqualTo(10);
     }
 
-    /** STORE-JPA-003. Оформляет 11 единиц при остатке 10; отказ не создаёт принятие, расход или outbox. */
+    /**
+     * STORE-JPA-003. Оформляет 11 единиц при остатке 10; отказ не создаёт принятие, расход или outbox.
+     * Component-Integration (PostgreSQL в контейнере). Ищем следы покупки 11 единиц из 10. Увидим частичное
+     * списание или запись в очереди даже при верном отказе.
+     */
     @Test
     void insufficientStockLeavesNoAcceptanceWrites() {
         insertCart();
@@ -465,6 +534,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-JPA-004. Сохраняет принятие, расход, outbox и закрытие, затем нарушает UNIQUE расхода после flush/clear.
      * Ошибка БД откатывает уже отправленные SQL и изменения управляемых сущностей одной транзакции.
+     * Component-Integration (PostgreSQL в контейнере). Нарушаем UNIQUE после отправки SQL. Если часть изменений уже
+     * зафиксирована отдельно, после отката увидим её в таблицах.
      */
     @Test
     void flushFailureRollsBackEveryAcceptanceWrite() {
@@ -493,6 +564,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-JPA-005. Две корзины одновременно оформляют последнюю единицу в отдельных транзакциях.
      * Один запрос принимается, второй получает нехватку; отрицательного и двойного расхода нет.
+     * Component-Integration (PostgreSQL в контейнере). Держим последнюю единицу под блокировкой, пока обе покупки
+     * её ждут. После снятия блокировки пройти должна только одна.
      */
     @Test
     void concurrentCheckoutHasOneWinnerForLastUnit() throws Exception {
@@ -504,12 +577,15 @@ class StoreApiDatabaseTest {
             carts.saveAndFlush(CartEntity.builder().cartId(otherCart).storeId(storeId).version(0).state("OPEN").createdAt(clock.instant()).build());
             items.saveAndFlush(CartItemEntity.builder().cartId(otherCart).stockItemId(stockId).storeId(storeId).quantity(1).build());
         });
-        CountDownLatch start = new CountDownLatch(1);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var first = executor.submit(() -> { assertThat(start.await(5, TimeUnit.SECONDS)).isTrue(); return submitResult(cartId, "first"); });
-            var second = executor.submit(() -> { assertThat(start.await(5, TimeUnit.SECONDS)).isTrue(); return submitResult(otherCart, "second"); });
-            start.countDown();
-            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+            var attempts = readDb(() -> {
+                stocks.lockStock(storeId, stockId).orElseThrow();
+                var first = executor.submit(() -> submitResult(cartId, "first"));
+                var second = executor.submit(() -> submitResult(otherCart, "second"));
+                waitForBlockedPair("inventory");
+                return List.of(first, second);
+            });
+            assertThat(List.of(attempts.getFirst().get(10, TimeUnit.SECONDS), attempts.getLast().get(10, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder("ACCEPTED", "INSUFFICIENT_STOCK");
         }
         assertThat(stockQuantity()).isZero();
@@ -518,17 +594,24 @@ class StoreApiDatabaseTest {
         assertThat(countRows("OutboxEntity")).isEqualTo(1);
     }
 
-    /** STORE-JPA-006. Два одновременных одинаковых запроса получают одну заявку и один расход. */
+    /**
+     * STORE-JPA-006. Два одновременных одинаковых запроса получают одну заявку и один расход.
+     * Component-Integration (PostgreSQL в контейнере). Блокируем корзину и ждём, пока оба запроса попытаются её
+     * захватить. Если после снятия блокировки каждый спишет по 3, останется 4 единицы вместо 7.
+     */
     @Test
     void concurrentSameKeyReturnsOneSubmission() throws Exception {
         insertCart();
         insertLine(3);
-        CountDownLatch start = new CountDownLatch(1);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var first = executor.submit(() -> { assertThat(start.await(5, TimeUnit.SECONDS)).isTrue(); return submissions.submit(storeId, cartId, "same-key", new SubmitInput(0)); });
-            var second = executor.submit(() -> { assertThat(start.await(5, TimeUnit.SECONDS)).isTrue(); return submissions.submit(storeId, cartId, "same-key", new SubmitInput(0)); });
-            start.countDown();
-            assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo(second.get(10, TimeUnit.SECONDS));
+            var attempts = readDb(() -> {
+                carts.lockCart(storeId, cartId).orElseThrow();
+                var first = executor.submit(() -> submissions.submit(storeId, cartId, "same-key", new SubmitInput(0)));
+                var second = executor.submit(() -> submissions.submit(storeId, cartId, "same-key", new SubmitInput(0)));
+                waitForBlockedPair("carts");
+                return List.of(first, second);
+            });
+            assertThat(attempts.getFirst().get(10, TimeUnit.SECONDS)).isEqualTo(attempts.getLast().get(10, TimeUnit.SECONDS));
         }
         assertThat(stockQuantity()).isEqualTo(7);
         assertThat(countRows("SubmissionEntity")).isEqualTo(1);
@@ -539,6 +622,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-JPA-007. Первый работник держит строку outbox под блокировкой; второй пропускает её,
      * не ждёт освобождения и не получает событие. После commit событие снова доступно.
+     * Component-Integration (PostgreSQL в контейнере). Одна транзакция держит событие. Вторая должна сразу
+     * пропустить его. Без SKIP LOCKED она зависнет в ожидании первой.
      */
     @Test
     void outboxSkipsRowLockedByAnotherTransaction() throws Exception {
@@ -574,6 +659,8 @@ class StoreApiDatabaseTest {
     /**
      * STORE-JPA-008. Истёкшую попытку получает новый владелец; подтверждение старого токена не меняет статус.
      * Повтор захвата не списывает товар; публикация новым токеном сохраняет PUBLISHED в новом контексте.
+     * Component-Integration (PostgreSQL в контейнере). Отдаём событие второму отправителю. Если UPDATE не сверит
+     * токен, первый отправитель ошибочно отметит его как опубликованное.
      */
     @Test
     void expiredLeaseRejectsStaleAcknowledgement() {
@@ -585,6 +672,7 @@ class StoreApiDatabaseTest {
         writeDb(() -> outbox.findById(accepted.eventId()).orElseThrow().setLeaseUntil(clock.instant().minusSeconds(1)));
         OutboxWork current = submissionTransactions.claimOutbox().orElseThrow();
         assertThat(current.eventId()).isEqualTo(old.eventId());
+        assertThat(current.payload()).isEqualTo(old.payload());
         assertThat(current.leaseToken()).isNotEqualTo(old.leaseToken());
         assertThat(current.attemptCount()).isEqualTo(2);
         submissionTransactions.published(old);
@@ -595,7 +683,11 @@ class StoreApiDatabaseTest {
         assertThat(countRows("StockExpenseEntity")).isEqualTo(1);
     }
 
-    /** STORE-JPA-009. Отказ отправки освобождает токен и назначает backoff без повторного списания. */
+    /**
+     * STORE-JPA-009. Отказ отправки освобождает токен и назначает backoff без повторного списания.
+     * Component-Integration (PostgreSQL в контейнере). Повторно забираем событие после ошибки. Сверяем срок
+     * повтора, идентификатор и тело, чтобы заметить потерю или подмену заявки.
+     */
     @Test
     void failedSendSchedulesRetryWithoutNewExpense() {
         insertCart();
@@ -607,6 +699,11 @@ class StoreApiDatabaseTest {
         assertThat(readDb(() -> outbox.findById(accepted.eventId()).orElseThrow().getNextAttemptAt()))
                 .isEqualTo(clock.instant().plusSeconds(1));
         assertThat(submissionTransactions.claimOutbox()).isEmpty();
+        writeDb(() -> outbox.findById(accepted.eventId()).orElseThrow().setNextAttemptAt(clock.instant()));
+        var retry = submissionTransactions.claimOutbox().orElseThrow();
+        assertThat(retry.eventId()).isEqualTo(work.eventId());
+        assertThat(retry.payload()).isEqualTo(work.payload());
+        assertThat(retry.attemptCount()).isEqualTo(2);
         assertThat(stockQuantity()).isEqualTo(7);
         assertThat(countRows("StockExpenseEntity")).isEqualTo(1);
     }
@@ -615,6 +712,8 @@ class StoreApiDatabaseTest {
      * STORE-JPA-010. Первое оформление держит незакоммиченный UNIQUE ключ; другая корзина с отдельным
      * остатком доходит до конфликтующей вставки. После commit победителя Hibernate выдаёт 23505,
      * проигравшая транзакция откатывается, а чтение в REQUIRES_NEW возвращает IDEMPOTENCY_KEY_REUSED.
+     * Component-Integration (PostgreSQL в контейнере). Сталкиваем две вставки с одним ключом. После ошибки 23505
+     * прежняя транзакция прервана, прочитать победителя можно только в новой.
      */
     @Test
     void uniqueKeyRaceRollsBackAndReadsWinnerInNewTransaction() throws Exception {
@@ -678,6 +777,264 @@ class StoreApiDatabaseTest {
         assertThat(countRows("SubmissionEntity")).isEqualTo(1);
         assertThat(countRows("StockExpenseEntity")).isEqualTo(1);
         assertThat(countRows("OutboxEntity")).isEqualTo(1);
+    }
+
+    /**
+     * К3. Component-Integration (PostgreSQL в контейнере). Принимаем 3 единицы, затем присылаем 7 под тем же
+     * номером. Ждём запись о конфликте, одно движение и остаток 13.
+     */
+    @Test
+    void conflictingReceiptDoesNotChangeInventory() {
+        String topic = "goods-" + storeId;
+        goods.receive(topic, 0, 1, storeId, codec.json(delivery("D-2", 2, "100.00", "120.00", 3)));
+        assertThat(stockQuantity()).isEqualTo(13);
+
+        goods.receive(topic, 0, 2, storeId, codec.json(delivery("D-2", 2, "100.00", "120.00", 7)));
+
+        assertThat(readDb(() -> entities.find(IncomingDiagnosticEntity.class, new IncomingDiagnosticId(topic, 0, 2L))
+                .getCode())).isEqualTo("DELIVERY_CONTENT_CONFLICT");
+        assertThat(stockQuantity()).isEqualTo(13);
+        assertThat(countRows("StockMovementEntity")).isOne();
+        assertThat(countRows("ReceiptEntity")).isEqualTo(2);
+    }
+
+    /**
+     * Р2. Component-Integration (PostgreSQL в контейнере). Две корзины берут по 5 из 5. В первой меняем 2 на 5,
+     * затем просим 6. После отказа в обеих по 5, у первой версия 2, на складе 5.
+     */
+    @Test
+    void independentCartsCanEachHoldTheFullStock() {
+        writeDb(() -> stocks.findById(stockId).orElseThrow().setAvailableQuantity(5));
+        var a = cartService.create(storeId);
+        var b = cartService.create(storeId);
+        cartService.put(storeId, a.cartId(), stockId, new PutItem(2, 0));
+        cartService.put(storeId, b.cartId(), stockId, new PutItem(5, 0));
+        cartService.put(storeId, a.cartId(), stockId, new PutItem(5, 1));
+
+        assertThatThrownBy(() -> cartService.put(storeId, a.cartId(), stockId, new PutItem(6, 2)))
+                .isInstanceOfSatisfying(ShopException.class, error -> {
+                    assertThat(error.status()).isEqualTo(409);
+                    assertThat(error.code()).isEqualTo("INSUFFICIENT_STOCK");
+                });
+        var first = cartService.get(storeId, a.cartId());
+        var second = cartService.get(storeId, b.cartId());
+        assertThat(first.items()).extracting(CartLine::quantity).containsExactly(5);
+        assertThat(second.items()).extracting(CartLine::quantity).containsExactly(5);
+        assertThat(first.version()).isEqualTo(2);
+        assertThat(second.version()).isOne();
+        assertThat(stockQuantity()).isEqualTo(5);
+    }
+
+    /**
+     * Р4. Component-Integration (PostgreSQL в контейнере). Блокируем корзину до прихода двух записей с версией 0.
+     * Принята одна. Версия 1 и количество 2 или 4 должны соответствовать победителю.
+     */
+    @Test
+    void concurrentChangesAcceptOnlyOneVersion() throws Exception {
+        insertCart();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var attempts = readDb(() -> {
+                carts.lockCart(storeId, cartId).orElseThrow();
+                var first = executor.submit(() -> updateResult(2));
+                var second = executor.submit(() -> updateResult(4));
+                waitForBlockedPair("carts");
+                return List.of(first, second);
+            });
+            var first = attempts.getFirst().get(10, TimeUnit.SECONDS);
+            var second = attempts.getLast().get(10, TimeUnit.SECONDS);
+            assertThat(List.of(first, second)).containsExactlyInAnyOrder("ACCEPTED", "CART_VERSION_CONFLICT");
+            int expected = first.equals("ACCEPTED") ? 2 : 4;
+            assertThat(cartService.get(storeId, cartId).items()).extracting(CartLine::quantity).containsExactly(expected);
+        }
+        assertThat(cartVersion()).isOne();
+        assertThat(stockQuantity()).isEqualTo(10);
+    }
+
+    /**
+     * О2. Component-Integration (PostgreSQL в контейнере). Второй покупатель забирает весь рис. После отказа
+     * первому сверяем оба остатка. В расходах должна остаться только покупка риса.
+     */
+    @Test
+    void shortageOfOneProductRejectsTheEntireCart() throws Exception {
+        UUID other = UUID.fromString("2" + UUID.randomUUID().toString().substring(1));
+        writeDb(() -> stocks.saveAndFlush(InventoryEntity.builder().stockItemId(other).storeId(storeId)
+                .productId(UUID.randomUUID().toString()).productType(ProductType.DRY_FOOD)
+                .shortName("Рис").description("").currency("RUB").availableQuantity(1).unitPrice(new BigDecimal("103.00"))
+                .lastDeliverySequence(1).build()));
+        insertCart();
+        cartService.put(storeId, cartId, stockId, new PutItem(3, 0));
+        cartService.put(storeId, cartId, other, new PutItem(1, 1));
+        var buyer = cartService.create(storeId);
+        cartService.put(storeId, buyer.cartId(), other, new PutItem(1, 0));
+        var previous = submissions.submit(storeId, buyer.cartId(), "buyer", new SubmitInput(1));
+
+        mvc.perform(post(cartPath() + "/submit").header("Idempotency-Key", "too-late")
+                        .contentType("application/json").content("{\"expectedCartVersion\":2}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_STOCK"));
+
+        assertThat(stockQuantity()).isEqualTo(10);
+        assertThat(readDb(() -> stocks.findById(other).orElseThrow().getAvailableQuantity())).isZero();
+        assertThat(readDb(() -> carts.findById(cartId).orElseThrow().getState())).isEqualTo("OPEN");
+        assertThat(cartVersion()).isEqualTo(2);
+        assertThat(lineCount()).isEqualTo(2);
+        assertThat(countRows("SubmissionEntity")).isOne();
+        assertThat(countRows("StockExpenseEntity")).isOne();
+        assertThat(countRows("OutboxEntity")).isOne();
+        assertThat(readDb(() -> outbox.findById(previous.eventId()).orElseThrow().getSubmissionId()))
+                .isEqualTo(previous.submissionId());
+    }
+
+    /**
+     * О4. Component-Integration (PostgreSQL в контейнере). Запрещаем вставку в очередь событий. Если списание
+     * прошло отдельной транзакцией, после ошибки останется 7 единиц вместо 10.
+     */
+    @Test
+    void rejectedOutboxWriteRollsBackCheckout() {
+        insertCart();
+        insertLine(3);
+        writeDb(() -> entities.createNativeQuery(
+                "ALTER TABLE store_outbox ADD CONSTRAINT test_reject_outbox CHECK (store_id <> 'S-1')").executeUpdate());
+        try {
+            assertThatThrownBy(() -> submissions.submit(storeId, cartId, "rollback-outbox", new SubmitInput(0)))
+                    .hasStackTraceContaining("test_reject_outbox");
+        } finally {
+            writeDb(() -> entities.createNativeQuery("ALTER TABLE store_outbox DROP CONSTRAINT test_reject_outbox")
+                    .executeUpdate());
+        }
+        assertThat(stockQuantity()).isEqualTo(10);
+        assertThat(readDb(() -> carts.findById(cartId).orElseThrow().getState())).isEqualTo("OPEN");
+        assertThat(cartVersion()).isZero();
+        assertThat(lineCount()).isOne();
+        assertThat(countRows("StockExpenseEntity")).isZero();
+        assertThat(countRows("SubmissionEntity")).isZero();
+        assertThat(countRows("OutboxEntity")).isZero();
+    }
+
+    /**
+     * О5. Component-Integration (PostgreSQL в контейнере). Изменяем корзину до версии 1 и оформляем версию 0. После
+     * 409 проверяем прежние 10 единиц, отсутствие заявки, расхода и события.
+     */
+    @Test
+    void staleCheckoutCannotSpendStock() throws Exception {
+        insertCart();
+        cartService.put(storeId, cartId, stockId, new PutItem(3, 0));
+        mvc.perform(post(cartPath() + "/submit").header("Idempotency-Key", "stale")
+                        .contentType("application/json").content("{\"expectedCartVersion\":0}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CART_VERSION_CONFLICT"));
+        assertThat(cartVersion()).isOne();
+        assertThat(stockQuantity()).isEqualTo(10);
+        assertThat(countRows("SubmissionEntity")).isZero();
+        assertThat(countRows("StockExpenseEntity")).isZero();
+        assertThat(countRows("OutboxEntity")).isZero();
+    }
+
+    /**
+     * Д2. Component-Integration (PostgreSQL в контейнере). Сохраняем покупку и меняем только версию или только
+     * ключ. Проверяем причину отказа и один расход. Два ответа 409 этого не докажут.
+     * @param key исходный либо новый ключ
+     * @param version версия, указанная при повторе
+     * @param code ожидаемая причина конфликта
+     */
+    @ParameterizedTest
+    @CsvSource({"accepted, 1, IDEMPOTENCY_KEY_REUSED", "another, 0, CART_ALREADY_SUBMITTED"})
+    void rejectsChangedReplay(String key, int version, String code) throws Exception {
+        insertCart();
+        insertLine(3);
+        var original = submissions.submit(storeId, cartId, "accepted", new SubmitInput(0));
+        mvc.perform(post(cartPath() + "/submit").header("Idempotency-Key", key)
+                        .contentType("application/json").content(mapper.writeValueAsString(new SubmitInput(version))))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(code));
+        assertThat(stockQuantity()).isEqualTo(7);
+        assertThat(countRows("SubmissionEntity")).isOne();
+        assertThat(countRows("StockExpenseEntity")).isOne();
+        assertThat(countRows("OutboxEntity")).isOne();
+        assertThat(submissionTransactions.view(storeId, original.submissionId())).isEqualTo(original);
+    }
+
+    /**
+     * К5. Component-Integration (PostgreSQL в контейнере). Создаём заявку в S-1. Чужие корзина, заявка и товар
+     * недоступны в S-2. Пропущенный фильтр по магазину откроет доступ по UUID.
+     */
+    @Test
+    void hidesCartSubmissionAndStockOfAnotherStore() throws Exception {
+        insertCart();
+        insertLine(3);
+        var accepted = submissions.submit(storeId, cartId, "isolation", new SubmitInput(0));
+        var originalCart = cartService.get(storeId, cartId);
+        try {
+            var other = cartService.create("S-2");
+            mvc.perform(get("/stores/S-2/carts/{id}", cartId))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+            mvc.perform(get("/stores/S-2/submissions/{id}", accepted.submissionId()))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+            mvc.perform(put("/stores/S-2/carts/{cart}/items/{stock}", other.cartId(), stockId)
+                            .contentType("application/json").content(mapper.writeValueAsString(new PutItem(1, 0))))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+            assertThat(cartService.get("S-2", other.cartId())).isEqualTo(other);
+            assertThat(cartService.get(storeId, cartId)).isEqualTo(originalCart);
+            assertThat(submissionTransactions.view(storeId, accepted.submissionId())).isEqualTo(accepted);
+            assertThat(stockQuantity()).isEqualTo(7);
+        } finally {
+            clearStoreData("S-2");
+        }
+    }
+
+    /**
+     * Д4. Component-Integration (PostgreSQL в контейнере). Оформляем покупки в S-1 и S-2 с одним ключом. Если UNIQUE задан
+     * без магазина, вторая покупка не пройдёт. Ждём две заявки и остатки 7 и 3.
+     */
+    @Test
+    void scopesCheckoutKeyByStore() {
+        insertCart();
+        insertLine(3);
+        var first = submissions.submit(storeId, cartId, "same", new SubmitInput(0));
+        var spb = new PostedLine("L-1", productId, ProductType.NON_FOOD, "Мыло", "",
+                4, "100.00", "RUB", "0.21", UUID.randomUUID(), 1, "121.00");
+        var payload = new PostedPayload("D-2", 2, clock.instant(), clock.instant(), List.of(spb));
+        var event = new GoodsEvent(UUID.randomUUID(), "GoodsPosted", 1, clock.instant(), "S-2", payload);
+        try {
+            goods.receive("goods-S-2", 0, 1, "S-2", codec.json(event));
+            var otherStock = cartService.catalog("S-2").items().getFirst().stockItemId();
+            var otherCart = cartService.create("S-2").cartId();
+            cartService.put("S-2", otherCart, otherStock, new PutItem(1, 0));
+            var second = submissions.submit("S-2", otherCart, "same", new SubmitInput(1));
+
+            assertThat(second.submissionId()).isNotEqualTo(first.submissionId());
+            assertThat(second.storeId()).isEqualTo("S-2");
+            assertThat(stockQuantity()).isEqualTo(7);
+            assertThat(readDb(() -> stocks.findById(otherStock).orElseThrow().getAvailableQuantity())).isEqualTo(3);
+            assertThat(readDb(() -> entities.find(StockExpenseEntity.class, new StockExpenseId(second.submissionId(), otherStock))
+                    .getQuantity())).isOne();
+        } finally {
+            clearStoreData("S-2");
+        }
+    }
+
+    /**
+     * Меняет количество с исходной версией 0 в отдельном потоке.
+     * @param quantity количество, отличающее эту попытку от соседней
+     * @return признак принятия или код бизнес-ошибки. Ошибки БД передаются вызывающему тесту
+     */
+    private String updateResult(int quantity) {
+        try {
+            cartService.put(storeId, cartId, stockId, new PutItem(quantity, 0));
+            return "ACCEPTED";
+        } catch (ShopException error) {
+            return error.code();
+        }
+    }
+
+    /**
+     * Пока тест удерживает строку, отдельное подключение наблюдает в PostgreSQL обе ожидающие операции.
+     * @param table таблица, к которой обращаются два запроса из текущего теста в изолированной базе
+     */
+    private void waitForBlockedPair(String table) {
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(8)).until(() -> readDb(() ->
+                ((Number) entities.createNativeQuery("""
+                        SELECT count(*) FROM pg_stat_activity
+                        WHERE datname=current_database() AND wait_event_type='Lock' AND query ILIKE :fragment
+                        """).setParameter("fragment", "%" + table + "%").getSingleResult()).intValue()) == 2);
     }
 
     /**

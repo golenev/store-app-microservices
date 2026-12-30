@@ -5,29 +5,38 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shop.warehouse.client.TariffClient;
 import com.shop.warehouse.codec.DeliveryCodec;
 import com.shop.warehouse.dto.Line;
+import com.shop.warehouse.exception.DeliveryException;
 import com.shop.warehouse.model.PricingWork;
 import com.shop.warehouse.service.DeliveryPricingService;
 import com.shop.warehouse.service.DeliveryService;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+@Tag("component-integration")
 class DeliveryPricingHttpTest {
     /**
      * У двух товаров одинаковые параметры тарифа, в каждой строке по 10 штук. Локальный HTTP-сервер
      * меняет ставку между запросами. За одну попытку WAREHOUSE должен запросить тариф дважды
      * и сохранить для каждой строки цену и версию именно её ответа.
+     * Component-Integration. Здесь мы запускаем локальный HTTP-сервер. Он заметит пропущенный второй запрос или
+     * неверные параметры, которые скрыл бы готовый ответ клиента.
      */
     @Test
     @DisplayName("WAREHOUSE запрашивает тариф каждой позиции даже при одинаковых условиях")
@@ -40,11 +49,13 @@ class DeliveryPricingHttpTest {
         when(deliveries.renew(work)).thenReturn(true);
 
         var requests = new AtomicInteger();
+        var queries = new ConcurrentLinkedQueue<String>();
         var ruleId = UUID.randomUUID();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/tariffs/quote", exchange -> {
             try (exchange) {
                 int version = requests.incrementAndGet();
+                queries.add(exchange.getRequestURI().getQuery());
                 byte[] json = """
                         {"markupRate":"%s","tariffRuleId":"%s","tariffVersion":%d}
                         """.formatted(version == 1 ? "0.20" : "0.30", ruleId, version).getBytes(StandardCharsets.UTF_8);
@@ -62,9 +73,73 @@ class DeliveryPricingHttpTest {
         }
 
         assertThat(requests.get()).isEqualTo(2);
+        for (String query : queries) {
+            assertThat(query.split("&")).containsExactlyInAnyOrder("cityId=MOSCOW", "productType=NON_FOOD",
+                    "purchasePrice=100.00", "currency=RUB");
+        }
         verify(deliveries).post(eq(work), assertArg(lines -> {
             assertThat(lines).extracting(Line::salePrice).containsExactly("120.00", "130.00");
             assertThat(lines).extracting(Line::tariffVersion).containsExactly(1L, 2L);
+            assertThat(lines).extracting(Line::tariffRuleId).containsExactly(ruleId, ruleId);
         }));
+    }
+
+    /**
+     * Ц2. Component-Integration. Здесь мы отдаём ставку 10% через HTTP, потому что округляет сам клиент. При цене
+     * 110,055 ₽ ждём 110,06 ₽. Готовая цена от заглушки скрыла бы потерю копейки.
+     */
+    @Test
+    void roundsHalfACopeckAfterReadingQuote() throws IOException {
+        var line = new Line("L-1", UUID.randomUUID().toString(), ProductType.FROZEN_FOOD,
+                "Ягоды", "", 1, "100.05", "RUB", null, null, null, null);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/tariffs/quote", exchange -> {
+            try (exchange) {
+                byte[] json = """
+                        {"markupRate":"0.10","tariffRuleId":"b3000000-0000-4000-8000-000000000033","tariffVersion":1}
+                        """.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, json.length);
+                exchange.getResponseBody().write(json);
+            }
+        });
+        server.start();
+        try {
+            var client = new TariffClient(new DeliveryCodec(new ObjectMapper()), "http://127.0.0.1:" + server.getAddress().getPort());
+            assertThat(client.price(line, "MOSCOW").salePrice()).isEqualTo("110.06");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /**
+     * Ц5. Component-Integration. Здесь мы отвечаем через HTTP без ставки. Подмена клиента скрыла бы ошибку в выборе
+     * причины отказа по статусу или по пустому объекту при 200.
+     * @param status статус ответа с телом {}
+     * @param code ожидаемый код ошибки приёмки
+     */
+    @ParameterizedTest
+    @CsvSource({"404, TARIFF_NOT_FOUND", "409, TARIFF_AMBIGUOUS", "503, DEPENDENCY_UNAVAILABLE",
+            "200, DEPENDENCY_UNAVAILABLE"})
+    void translatesQuoteErrors(int status, String code) throws IOException {
+        var line = new Line("L-1", UUID.randomUUID().toString(), ProductType.NON_FOOD,
+                "Мыло", "", 1, "100.00", "RUB", null, null, null, null);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/tariffs/quote", exchange -> {
+            try (exchange) {
+                byte[] json = "{}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(status, json.length);
+                exchange.getResponseBody().write(json);
+            }
+        });
+        server.start();
+        try {
+            var client = new TariffClient(new DeliveryCodec(new ObjectMapper()), "http://127.0.0.1:" + server.getAddress().getPort());
+            assertThatThrownBy(() -> client.price(line, "SPB"))
+                    .isInstanceOfSatisfying(DeliveryException.class, error -> assertThat(error.code()).isEqualTo(code));
+        } finally {
+            server.stop(0);
+        }
     }
 }

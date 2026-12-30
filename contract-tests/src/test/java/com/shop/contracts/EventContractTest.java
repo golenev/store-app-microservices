@@ -33,7 +33,10 @@ class EventContractTest {
     private record DeliveryPayload(String deliveryId, List<DeliveryItem> items) {
     }
 
-    /** Преобразует явно заданный DeliveryReceived в тестовую модель и обратно; JSON, идентификаторы и время UTC сохраняются. */
+    /**
+     * Преобразует явно заданный DeliveryReceived в тестовую модель и обратно; JSON, идентификаторы и время UTC сохраняются.
+     * Unit (контракт v1). Сравнение с исходным JSON покажет потерю полей в тестовой модели до обращения к брокеру.
+     */
     @Test
     void deliveryReceivedEnvelopeRoundTripPreservesWireContract() throws Exception {
         JsonNode original = JSON.readTree("""
@@ -68,7 +71,10 @@ class EventContractTest {
         assertEquals(Instant.parse(original.path("occurredAt").asText()), dto.occurredAt());
     }
 
-    /** Преобразует явно заданный GoodsPosted в тестовую модель и обратно; JSON, идентификаторы и время UTC сохраняются. */
+    /**
+     * Преобразует явно заданный GoodsPosted в тестовую модель и обратно; JSON, идентификаторы и время UTC сохраняются.
+     * Unit (контракт v1). Сверяем исходное событие с восстановленным. Производитель WAREHOUSE здесь не вызывается.
+     */
     @Test
     void goodsPostedEnvelopeRoundTripPreservesWireContract() throws Exception {
         JsonNode original = JSON.readTree("""
@@ -110,7 +116,11 @@ class EventContractTest {
         assertEquals(Instant.parse(original.path("occurredAt").asText()), dto.occurredAt());
     }
 
-    /** Преобразует явно заданный OrderSubmitted в тестовую модель и обратно; JSON, идентификаторы и время UTC сохраняются. */
+    /**
+     * Преобразует явно заданный OrderSubmitted в тестовую модель и обратно; JSON, идентификаторы и время UTC сохраняются.
+     * Unit (контракт v1). Сравниваем представления одной заявки. Фактический состав события STORE виден только при
+     * публикации.
+     */
     @Test
     void orderSubmittedEnvelopeRoundTripPreservesWireContract() throws Exception {
         JsonNode original = JSON.readTree("""
@@ -147,7 +157,10 @@ class EventContractTest {
         assertEquals(Instant.parse(original.path("occurredAt").asText()), dto.occurredAt());
     }
 
-    /** Преобразует пример поставки в тестовую модель и обратно; денежная строка и русское название сохраняются. */
+    /**
+     * Преобразует пример поставки в тестовую модель и обратно; денежная строка и русское название сохраняются.
+     * Unit (контракт v1). Чтобы заметить порчу строки цены или названия, достаточно прочитать и записать образец.
+     */
     @Test
     void supplierDtoPreservesDecimalStringAndProductMetadata() throws Exception {
         JsonNode event = JSON.readTree("""
@@ -187,6 +200,7 @@ class EventContractTest {
     /**
      * Сериализует строку поставки каждой категории. Код категории и UUID должны пройти проверку
      * схемы и сохраниться при обратном чтении в типизированную модель.
+     * Unit (контракт v1). Отдельно проверяем список разрешённых кодов и их запись моделью, без выбора тарифа.
      *
      * @param productType тип товара из перечня контракта
      */
@@ -204,6 +218,7 @@ class EventContractTest {
     /**
      * В строке с корректным UUID в верхнем регистре заменяет код на старый идентификатор,
      * сокращённый UUID или UUID с недопустимым символом. Схема должна отвергнуть замену.
+     * Unit (контракт v1). Изменение только идентификатора изолирует требование схемы к формату UUID.
      *
      * @param productId некорректный код товара
      */
@@ -229,7 +244,11 @@ class EventContractTest {
         assertFalse(deliveryLine.validate(line).isEmpty());
     }
 
-    /** Подставляет большую денежную строку в поставку; схема принимает её, а тестовая модель сохраняет все цифры. */
+    /**
+     * Подставляет большую денежную строку в поставку; схема принимает её, а тестовая модель сохраняет все цифры.
+     * Unit (контракт v1). Строка за пределом точного представления целых выявляет преобразование в число в
+     * тестовой модели.
+     */
     @Test
     void preservesPriceBeyondFloatingPointIntegerPrecision() throws Exception {
         ObjectNode event = (ObjectNode) JSON.readTree("""
@@ -264,7 +283,10 @@ class EventContractTest {
         assertEquals(event.path("payload"), JSON.valueToTree(payload));
     }
 
-    /** После замены schemaVersion на 2 схема v1 отклоняет событие поставки. */
+    /**
+     * После замены schemaVersion на 2 схема v1 отклоняет событие поставки.
+     * Unit (контракт v1). Подмена одного номера позволяет проверить ограничение версии без запуска получателя.
+     */
     @Test
     void rejectsUnknownSchemaVersion() throws Exception {
         ObjectNode event = (ObjectNode) JSON.readTree("""
@@ -295,7 +317,10 @@ class EventContractTest {
         assertFalse(schema("DeliveryReceived").validate(event).isEmpty());
     }
 
-    /** После замены типа GoodsPosted на DeliveryReceived схема GoodsPosted отклоняет событие. */
+    /**
+     * После замены типа GoodsPosted на DeliveryReceived схема GoodsPosted отклоняет событие.
+     * Unit (контракт v1). Замена имени события выявляет слишком широкое описание типа в схеме.
+     */
     @Test
     void rejectsWrongEventType() throws Exception {
         ObjectNode event = (ObjectNode) JSON.readTree("""
@@ -333,7 +358,11 @@ class EventContractTest {
         assertFalse(schema("GoodsPosted").validate(event).isEmpty());
     }
 
-    /** После замены денежной строки числом схема отклоняет позицию поставки. */
+    /**
+     * После замены денежной строки числом схема отклоняет позицию поставки.
+     * Unit (контракт v1). Только тип значения в примере отличает денежную строку от числа. Расчёт цены здесь не
+     * нужен.
+     */
     @Test
     void rejectsNumericPurchasePrice() throws Exception {
         ObjectNode event = (ObjectNode) JSON.readTree("""
@@ -364,7 +393,11 @@ class EventContractTest {
         assertFalse(schema("DeliveryReceived").validate(event).isEmpty());
     }
 
-    /** Подставляет переданную некорректную цену в поставку; схема отклоняет ноль, отрицательные значения и неверный формат. */
+    /**
+     * Подставляет переданную некорректную цену в поставку; схема отклоняет ноль, отрицательные значения и неверный формат.
+     * Unit (контракт v1). На готовых значениях проверяем пределы формата. Округление цены в приложении проверяется
+     * отдельно.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"0.00", "-1.00", "100", "100.0", "100.001", "01.00", "NaN"})
     void rejectsInvalidPurchasePrice(String price) throws Exception {
@@ -396,7 +429,10 @@ class EventContractTest {
         assertFalse(schema("DeliveryReceived").validate(event).isEmpty());
     }
 
-    /** Подставляет переданное нулевое или отрицательное количество; схема отклоняет поставку. */
+    /**
+     * Подставляет переданное нулевое или отрицательное количество; схема отклоняет поставку.
+     * Unit (контракт v1). Одного поля достаточно для проверки нижней границы количества без приёмки товара.
+     */
     @ParameterizedTest
     @ValueSource(ints = {0, -1})
     void rejectsNonPositiveDeliveryQuantity(int quantity) throws Exception {
@@ -428,7 +464,11 @@ class EventContractTest {
         assertFalse(schema("DeliveryReceived").validate(event).isEmpty());
     }
 
-    /** После удаления deliverySequence схема отклоняет GoodsPosted без порядка первой приёмки. */
+    /**
+     * После удаления deliverySequence схема отклоняет GoodsPosted без порядка первой приёмки.
+     * Unit (контракт v1). Проверяем обязательность поля. Порядок фактического применения приходов требует истории
+     * в БД.
+     */
     @Test
     void rejectsPostedEventWithoutImmutableSequence() throws Exception {
         ObjectNode event = (ObjectNode) JSON.readTree("""
@@ -466,7 +506,10 @@ class EventContractTest {
         assertFalse(schema("GoodsPosted").validate(event).isEmpty());
     }
 
-    /** После замены eventId некорректной строкой схема отклоняет событие по формату UUID. */
+    /**
+     * После замены eventId некорректной строкой схема отклоняет событие по формату UUID.
+     * Unit (контракт v1). Схема проверяет вид идентификатора. Повтор события с таким же номером требует истории.
+     */
     @Test
     void rejectsMalformedEventIdentifier() throws Exception {
         ObjectNode event = (ObjectNode) JSON.readTree("""
@@ -497,7 +540,10 @@ class EventContractTest {
         assertFalse(schema("DeliveryReceived").validate(event).isEmpty());
     }
 
-    /** Подставляет переданное неверное время; схема отклоняет невозможную дату или значение без завершающего Z. */
+    /**
+     * Подставляет переданное неверное время; схема отклоняет невозможную дату или значение без завершающего Z.
+     * Unit (контракт v1). Достаточно текста даты и правил схемы, часы приложения здесь не участвуют.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"2026-02-30T10:00:00Z", "2026-10-03T10:00:00", "2026-10-03T10:00:00+03:00"})
     void rejectsInvalidOrNonUtcTimestamp(String timestamp) throws Exception {
@@ -529,7 +575,10 @@ class EventContractTest {
         assertFalse(schema("DeliveryReceived").validate(event).isEmpty());
     }
 
-    /** После добавления неизвестного поля схема отклоняет оболочку события поставки. */
+    /**
+     * После добавления неизвестного поля схема отклоняет оболочку события поставки.
+     * Unit (контракт v1). Добавляем одно поле и проверяем закрытый перечень допустимых полей конверта.
+     */
     @Test
     void rejectsUnknownEnvelopeField() throws Exception {
         ObjectNode event = (ObjectNode) JSON.readTree("""
@@ -560,7 +609,10 @@ class EventContractTest {
         assertFalse(schema("DeliveryReceived").validate(event).isEmpty());
     }
 
-    /** Разбирает переданный повреждённый JSON; ожидает исключение для неверного синтаксиса, повторного ключа или лишнего документа. */
+    /**
+     * Разбирает переданный повреждённый JSON; ожидает исключение для неверного синтаксиса, повторного ключа или лишнего документа.
+     * Unit (контракт v1). Ошибка обнаруживается при чтении исходной строки ещё до проверки полей по схеме.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"{", "{\"schemaVersion\":1,\"schemaVersion\":2}", "{} {}"})
     void rejectsMalformedOrAmbiguousJson(String input) {

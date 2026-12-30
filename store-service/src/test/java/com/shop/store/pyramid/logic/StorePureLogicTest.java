@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.*;
  * Проверяет формат и допустимые значения цены магазина прямым вызовом кода. Spring, БД и Kafka не
  * запускаются.
  */
-@Tag("logic")
+@Tag("unit")
 class StorePureLogicTest {
     private final ValidatorFactory factory = Validation.buildDefaultValidatorFactory();
     private final ShopInputValidator validator = new ShopInputValidator(factory.getValidator());
@@ -28,6 +28,8 @@ class StorePureLogicTest {
      * STORE-LOGIC-001. Передаёт проверке цены строку {@code 100.05}. Ожидает ту же строку со всеми цифрами и
      * двумя знаками после точки; округление не требуется. Вызывает непубличный метод через {@code
      * ReflectionUtils} без запуска Spring.
+     * Unit / Pure Functions. Здесь мы сравниваем строки до сохранения, потому что числовое преобразование может
+     * скрыть изменение формата цены.
      */
     @Test @DisplayName("STORE-LOGIC-001: корректная денежная строка сохраняется")
     void preservesExactPrice() { assertThat(price("100.05")).isEqualTo("100.05"); }
@@ -35,6 +37,8 @@ class StorePureLogicTest {
     /**
      * STORE-LOGIC-002. Передаёт {@code 0.00}: формат денежной строки верен, но цена должна быть положительной.
      * Проверяет {@code VALIDATION_ERROR}, чтобы ноль не был принят.
+     * Unit / Pure Functions. Здесь мы проверяем саму функцию, чтобы отличить запрет нулевой цены от ошибки разбора
+     * JSON.
      */
     @Test @DisplayName("STORE-LOGIC-002: нулевая цена отклоняется")
     void rejectsZeroPrice() {
@@ -45,6 +49,8 @@ class StorePureLogicTest {
     /**
      * STORE-LOGIC-003. Передаёт {@code 100.005}, содержащую третью цифру после точки. Проверяет {@code
      * VALIDATION_ERROR}; функция не должна округлять неверный ввод до допустимой цены.
+     * Unit / Pure Functions. Здесь мы передаём строку прямо функции. Округление в денежном столбце могло бы скрыть
+     * лишнюю цифру.
      */
     @Test @DisplayName("STORE-LOGIC-003: лишняя точность отклоняется")
     void rejectsExcessPrecision() {

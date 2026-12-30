@@ -20,7 +20,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
 
 /** Проверяет строгий входной контракт STORE и нормализацию без Spring, БД и Kafka. */
-@Tag("logic")
+@Tag("component")
 class ShopCodecTest {
     private final ValidatorFactory factory = Validation.buildDefaultValidatorFactory();
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules()
@@ -45,7 +45,10 @@ class ShopCodecTest {
     @AfterEach
     void closeValidator() { factory.close(); }
 
-    /** Передаёт крайние допустимые числа; ожидает точные значения без потери разрядов. */
+    /**
+     * Передаёт крайние допустимые числа; ожидает точные значения без потери разрядов.
+     * Component. Здесь мы читаем числа из JSON, потому что готовый объект не покажет потерю разрядов на входе.
+     */
     @Test
     void acceptsIntegerBoundaries() {
         var put = codec.put("{\"quantity\":2147483647,\"expectedCartVersion\":9007199254740991}");
@@ -56,6 +59,8 @@ class ShopCodecTest {
 
     /**
      * Передаёт неверные типы, границы и структуру изменения корзины; каждый ввод получает HTTP 400.
+     * Component. Здесь мы передаём сырой JSON, чтобы обнаружить пропуск неверных типов и лишних полей до изменения
+     * корзины.
      * @param raw самостоятельный некорректный JSON-запрос
      */
     @ParameterizedTest
@@ -83,6 +88,8 @@ class ShopCodecTest {
 
     /**
      * Передаёт неверную версию или лишние поля оформления; запрос отклоняется до бизнес-операции.
+     * Component. Здесь мы вызываем декодер оформления. У готового объекта уже не видно, пытался ли клиент
+     * подставить лишнее поле.
      * @param raw самостоятельный некорректный JSON-запрос
      */
     @ParameterizedTest
@@ -95,7 +102,10 @@ class ShopCodecTest {
             "{\"expectedCartVersion\":0} null"})
     void rejectsInvalidSubmit(String raw) { assertInvalid(() -> codec.submit(raw)); }
 
-    /** Читает допустимую поставку; сохраняет даты, UUID и точную цену, нормализует наценку. */
+    /**
+     * Читает допустимую поставку; сохраняет даты, UUID и точную цену, нормализует наценку.
+     * Component. Здесь мы читаем реальное сообщение, чтобы заметить порчу даты, кода или цены до сохранения.
+     */
     @Test
     void readsTypedGoods() {
         var result = codec.goods(GOODS);
@@ -105,7 +115,11 @@ class ShopCodecTest {
         assertThat(result.event().payload().items().getFirst().salePrice()).isEqualTo("120.06");
     }
 
-    /** Для фиксированной поставки сравнивает сумму с результатом ShopCodec из базовой master. */
+    /**
+     * Для фиксированной поставки сравнивает сумму с результатом ShopCodec из базовой master.
+     * Component. Здесь мы пропускаем сообщение через декодер и сверяем с известным значением. Иначе старая поставка
+     * может перестать распознаваться как повтор.
+     */
     @Test
     void preservesFingerprintFromPreviousCodec() {
         assertThat(codec.goods(GOODS).fingerprint())
@@ -115,6 +129,8 @@ class ShopCodecTest {
     /**
      * Читает GoodsPosted каждой допустимой категории. Варианты регистра UUID должны давать
      * одну и ту же строку товара, категорию и контрольную сумму поставки.
+     * Component. Здесь мы сравниваем разбор двух сообщений, потому что сохранение в БД могло бы скрыть разницу в
+     * регистре.
      * @param type тип товара для строки события
      */
     @ParameterizedTest
@@ -133,6 +149,8 @@ class ShopCodecTest {
     /**
      * Передаёт старый код товара, сокращённый UUID, неверный символ и пробелы по краям.
      * Ни одно значение нельзя исправлять перед проверкой формата.
+     * Component. Здесь мы проверяем исходный JSON. В готовом UUID не видно, что декодер исправил недопустимую
+     * запись.
      * @param productId недопустимый код продукта
      */
     @ParameterizedTest
@@ -145,6 +163,8 @@ class ShopCodecTest {
     /**
      * Подставляет старую категорию, порядковый номер и изменённое имя. Обработчик обязан
      * отклонить их без приведения к другой категории и без удаления пробелов.
+     * Component. Здесь мы вызываем настоящий декодер. Из готовой константы нельзя узнать, принял ли он порядковый
+     * номер вместо имени.
      * @param value JSON-значение типа товара
      */
     @ParameterizedTest
@@ -153,7 +173,11 @@ class ShopCodecTest {
         assertInvalid(() -> codec.goods(GOODS.replace("\"" + ProductType.NON_FOOD.name() + "\"", value)));
     }
 
-    /** Строгий reader отклоняет строковое число; общий mapper приложения сохраняет прежние настройки. */
+    /**
+     * Строгий reader отклоняет строковое число; общий mapper приложения сохраняет прежние настройки.
+     * Component. Здесь мы передаём строку «2» и в ShopCodec, и в общий ObjectMapper. Первый должен отказать,
+     * второй вернуть число 2. Два отказа покажут, что ShopCodec изменил общие настройки.
+     */
     @Test
     void doesNotModifyApplicationMapper() throws Exception {
         String raw = "{\"quantity\":\"2\",\"expectedCartVersion\":0}";
@@ -161,7 +185,11 @@ class ShopCodecTest {
         assertThat(mapper.readValue(raw, com.shop.store.dto.PutItem.class).quantity()).isEqualTo(2);
     }
 
-    /** Сохранённая пустая корзина с отсутствующим submissionId читается прежним mapper без входных ограничений. */
+    /**
+     * Сохранённая пустая корзина с отсутствующим submissionId читается прежним mapper без входных ограничений.
+     * Component. Здесь мы читаем готовый снимок, потому что новые ограничения входных запросов могут помешать
+     * открыть старую корзину.
+     */
     @Test
     void preservesCartSnapshotReading() {
         var cart = new com.shop.store.dto.Cart("S-1", UUID.randomUUID(), 0, "OPEN",
@@ -169,7 +197,11 @@ class ShopCodecTest {
         assertThat(codec.cartSnapshot(codec.json(cart))).isEqualTo(cart);
     }
 
-    /** Принимает 1000 разных строк и отклоняет 1001; размер проверяется до обработки цены и повторов. */
+    /**
+     * Принимает 1000 разных строк и отклоняет 1001; размер проверяется до обработки цены и повторов.
+     * Component. Здесь мы передаём массив прямо декодеру. Так отличаем его предел в 1000 строк от ограничения
+     * размера сообщения в Kafka.
+     */
     @Test
     void enforcesDeliverySizeLimit() {
         String thousand = java.util.stream.IntStream.range(0, 1000)
@@ -180,7 +212,11 @@ class ShopCodecTest {
                 + LINE.replace("L-1", "L-1000").replace(PRODUCT_ID, new UUID(0, 1000).toString()))));
     }
 
-    /** Переставляет две разные строки и меняет запись наценки; нормализованные события и суммы совпадают. */
+    /**
+     * Переставляет две разные строки и меняет запись наценки; нормализованные события и суммы совпадают.
+     * Component. Здесь мы разбираем оба сообщения целиком. Иначе перестановка строк может превратить повтор в
+     * ошибочный конфликт.
+     */
     @Test
     void fingerprintIgnoresLineOrderAndMarkupScale() {
         String second = LINE.replace("L-1", "L-2").replace(PRODUCT_ID, OTHER_PRODUCT_ID);
@@ -193,7 +229,11 @@ class ShopCodecTest {
         assertThat(first.event().payload().items()).extracting(line -> line.lineId()).containsExactly("L-1", "L-2");
     }
 
-    /** Меняет содержимое поставки при прежнем deliveryId; контрольная сумма должна измениться. */
+    /**
+     * Меняет содержимое поставки при прежнем deliveryId; контрольная сумма должна измениться.
+     * Component. Здесь мы меняем содержимое до разбора. Так видно, если разные поставки получат одну контрольную
+     * сумму ещё до сравнения с БД.
+     */
     @Test
     void fingerprintDetectsChangedDeliveryContent() {
         assertThat(codec.goods(GOODS).fingerprint())
@@ -202,6 +242,8 @@ class ShopCodecTest {
 
     /**
      * Подставляет неверное скалярное значение в строку поставки; сохраняется строгость JSON-типов.
+     * Component. Здесь мы передаём исходный JSON, чтобы заметить неявное преобразование другого типа в допустимое
+     * число.
      * @param quantity JSON-значение количества
      */
     @ParameterizedTest
@@ -210,7 +252,11 @@ class ShopCodecTest {
         assertInvalid(() -> codec.goods(GOODS.replace("\"quantity\":2", "\"quantity\":" + quantity)));
     }
 
-    /** Передаёт пропущенное, null, числовое и лишнее строковое поле во вложенной позиции; все отклоняются. */
+    /**
+     * Передаёт пропущенное, null, числовое и лишнее строковое поле во вложенной позиции; все отклоняются.
+     * Component. Здесь мы передаём целое сообщение, потому что в готовой позиции отсутствие поля и явный null могут
+     * выглядеть одинаково.
+     */
     @Test
     void rejectsMalformedNestedFields() {
         assertInvalid(() -> codec.goods(GOODS.replace("\"description\":\"\",", "")));
@@ -222,7 +268,11 @@ class ShopCodecTest {
         assertInvalid(() -> codec.goods(GOODS.replace("\"items\":[", "\"items\":[null,")));
     }
 
-    /** Передаёт неизвестный тип/версию, пустые позиции и лишние поля конверта/содержимого; они отклоняются. */
+    /**
+     * Передаёт неизвестный тип/версию, пустые позиции и лишние поля конверта/содержимого; они отклоняются.
+     * Component. Здесь мы проверяем декодер целиком. Проверка только вложенной строки пропустила бы ошибку оболочки
+     * сообщения.
+     */
     @Test
     void rejectsMalformedEnvelopeAndPayload() {
         assertInvalid(() -> codec.goods(GOODS.replace("GoodsPosted", "OrderSubmitted")));
@@ -238,7 +288,11 @@ class ShopCodecTest {
         assertInvalid(() -> codec.goods(GOODS + " {}"));
     }
 
-    /** Сокращённый, числовой и base64 UUID отклоняются; полный UUID в верхнем регистре принимается. */
+    /**
+     * Сокращённый, числовой и base64 UUID отклоняются; полный UUID в верхнем регистре принимается.
+     * Component. Здесь мы передаём разные представления UUID. В типизированном поле виден лишь результат
+     * преобразования.
+     */
     @Test
     void preservesStrictUuidFormat() {
         assertInvalid(() -> codec.goods(GOODS.replace("abcdefab-1234-1234-1234-123456789abc", "1-1-1-1-1")));
@@ -249,7 +303,11 @@ class ShopCodecTest {
                 .isEqualTo(codec.goods(GOODS).event().eventId());
     }
 
-    /** Даты с другим смещением, числовые и повреждённые даты отклоняются; нарушенный порядок тоже. */
+    /**
+     * Даты с другим смещением, числовые и повреждённые даты отклоняются; нарушенный порядок тоже.
+     * Component. Здесь мы разбираем обе даты события вместе. Готовый момент времени уже не показывает исходный
+     * часовой пояс.
+     */
     @Test
     void preservesUtcAndTimestampRelations() {
         assertInvalid(() -> codec.goods(GOODS.replace("2026-10-10T12:00:00Z", "2026-10-10T12:00:00+00:00")));
@@ -260,7 +318,11 @@ class ShopCodecTest {
                 "\"postedAt\":\"2026-10-10T12:01:00Z\"")));
     }
 
-    /** Две строки с одинаковым lineId или productId отклоняются независимо от других полей. */
+    /**
+     * Две строки с одинаковым lineId или productId отклоняются независимо от других полей.
+     * Component. Здесь мы передаём сразу две строки, потому что по одной строке повтор товара или номера позиции не
+     * определить.
+     */
     @Test
     void rejectsDuplicateLinesAndProducts() {
         assertInvalid(() -> codec.goods(GOODS.replace(LINE, LINE + "," + LINE.replace(PRODUCT_ID, OTHER_PRODUCT_ID))));
@@ -269,7 +331,11 @@ class ShopCodecTest {
         assertInvalid(() -> codec.goods(GOODS.replace(LINE, LINE + "," + sameProduct)));
     }
 
-    /** Нулевая, дробная и числовая цена, неверная наценка и неправильный результат расчёта отклоняются. */
+    /**
+     * Нулевая, дробная и числовая цена, неверная наценка и неправильный результат расчёта отклоняются.
+     * Component. Здесь мы проверяем поля в одном сообщении. По отдельности корректные цена и наценка могут дать
+     * неверный итог.
+     */
     @Test
     void rejectsInvalidMoneyAndMarkup() {
         assertInvalid(() -> codec.goods(GOODS.replace("100.05", "0.00")));
@@ -280,7 +346,11 @@ class ShopCodecTest {
         assertInvalid(() -> codec.goods(GOODS.replace("\"0.2\"", "0.2")));
     }
 
-    /** Проверяет ограничения имён в кодовых точках: 255 emoji допустимы, 256 превышают предел. */
+    /**
+     * Проверяет ограничения имён в кодовых точках: 255 emoji допустимы, 256 превышают предел.
+     * Component. Здесь мы пропускаем символы через настоящий декодер и проверку длины, чтобы заметить ошибочный
+     * подсчёт частей одного символа.
+     */
     @Test
     void countsUnicodeCodePoints() {
         assertThat(codec.goods(GOODS.replace("Товар", "😀".repeat(255))).event().payload().items()).hasSize(1);
@@ -292,7 +362,11 @@ class ShopCodecTest {
                 "\"description\":\"" + "😀".repeat(2001) + "\"")));
     }
 
-    /** Передаёт неверные идентификаторы, тип товара, валюту и версию тарифа; ограничения DTO отклоняют событие. */
+    /**
+     * Передаёт неверные идентификаторы, тип товара, валюту и версию тарифа; ограничения DTO отклоняют событие.
+     * Component. Здесь мы разбираем сообщение целиком, потому что при чтении может не запуститься проверка
+     * вложенных полей.
+     */
     @Test
     void validatesPostedLineConstraints() {
         assertInvalid(() -> codec.goods(GOODS.replace("L-1", "-invalid")));

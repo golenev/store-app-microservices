@@ -24,7 +24,7 @@ WAREHOUSE запрашивает `GET /tariffs/quote` для каждой стр
 Если расчёт строки завершился ошибкой, WAREHOUSE прерывает попытку. До успешного расчёта всех строк нет частичного прихода. Следующая попытка начинается с первой строки.
 
 - `DeliveryPricingHttpTest.requestsQuoteForEachLine` проверяет количество HTTP-запросов и цену каждой позиции при изменении ставки между ними.
-- `TariffApiDatabaseTest.quotesCurrentRuleOnEveryRequest` проверяет повторный запрос после изменения и удаления правила в PostgreSQL. В CI сценарий `compose-smoke` меняет правило через HTTP.
+- `TariffApiDatabaseTest.quotesCurrentRuleOnEveryRequest` проверяет повторный запрос после PUT и DELETE. В `detectsOverlappingRangesInDatabase` для закупки за 100 ₽ одновременно действуют наценки 20% и 30%. Если SQL вернёт только одну строку, API ошибочно отдаст ставку вместо `409 TARIFF_AMBIGUOUS`.
 
 ## Два магазина
 
@@ -42,25 +42,27 @@ SELECT store_id, city FROM stores ORDER BY store_id;
 
 - **Список на сайте.** Откройте каталог. В списке два магазина, даже если в одном нет товаров. Выберите Санкт-Петербург и откройте форму поставщика в той же вкладке. Там выбран Санкт-Петербург. Обе страницы читают поля `stores[].storeId` и `stores[].displayName` из ответа STORE на `GET /ui/config`. Если сохранённого идентификатора нет, браузер выбирает первый магазин из ответа. При ошибке загрузки действия заблокированы.
 - **Изоляция.** Корзина Москвы не появляется в Петербурге. Чтение московской поставки по пути магазина `S-2` возвращает `404 NOT_FOUND`. Автотесты не создают собственные магазины.
-- **Проверки.** `showsBothStoresRegardlessOfStock`, `protectsStoreWithoutStock`, `protectsCitiesWhileAllowingDeliverySequence` и `rejectsOtherStore`. Переключение магазинов в браузере больше не входит в E2E.
+- **Проверки.** `showsBothStoresRegardlessOfStock`, `protectsStoreWithoutStock`, `protectsCitiesWhileAllowingDeliverySequence`, `rejectsOtherStore`, `hidesCartSubmissionAndStockOfAnotherStore` и `scopesCheckoutKeyByStore`. Переключение магазинов в браузере больше не входит в E2E.
 
 Подготовка окружения приложений описана в [infra/README.md](infra/README.md): SQL создаёт сервисные базы и пользователей при первом запуске Compose с пустым хранилищем. Unit- и контрактные тесты его не используют; Java-проверки с PostgreSQL Testcontainers подготавливают отдельные базы. Это описание условий запуска, а не новая проверка сквозных сценариев.
 
 ## Актуальное покрытие
 
-[Реестр тестов и команды запуска](docs/testing-pyramid.md) описывают реализованные проверки. CASES-01–34 задают поведение системы. Часть отказов и гонок проверяется на уровне отдельных сервисов. Старые отчёты о полных E2E находятся в конце файла.
+[Методика](docs/test-design.md) объясняет отбор проверок. В [таблицах по функциям](docs/test-scenarios.md) сопоставлены уровни, входные данные и ожидаемые результаты для CASES-01–34. [Реестр и команды запуска](docs/testing-pyramid.md) ведут к коду. Старые отчёты в конце файла относятся к предыдущим версиям.
 
 | Область | Текущие проверки | Граница результата |
 | --- | --- | --- |
 | Форматы контрактов | HttpContractTest, EventContractTest | Схемы и тестовые JSON, без сервисов |
-| Коды и типы товаров | DeliveryProductTest, ShopCodecTest, TariffCrudMockitoTest | Все значения ProductType, формат UUID, повторы и недопустимые данные |
-| Расчёт тарифа | DeliveryPricingHttpTest, TariffApiDatabaseTest | Запросы по строкам, 30 начальных правил, изменение ставки между запросами |
-| CRUD правил тарифа | TariffCrudMockitoTest, TariffCrudWireMockTest, TariffCrudPostgresTest, TariffApiDatabaseTest | Сценарии TAR-CRUD-001–009 в Java и проверки API с PostgreSQL внутри TARIFFS |
-| Приёмка и хранение | WarehouseApiDatabaseTest, StoreApiDatabaseTest | API и PostgreSQL, в том числе поздний приход, конкуренция за последнюю единицу, повтор ключа, откат и повтор отправки. Проверки отдельных сервисов не проходят через реальную Kafka |
+| Коды и типы товаров | common.test.js, DeliveryProductTest, ShopCodecTest, TariffComponentTest | Типы товаров, UUID, дубли и запрет отправки ошибочных данных |
+| Выбор и изменение наценки | TariffComponentTest, TariffApiDatabaseTest | Решения по результату поиска, все 30 начальных правил, пересечения, версия после PUT и отсутствие записи после DELETE |
+| Приёмка и расчёт цены | DeliveryProductTest, DeliveryPricingComponentTest, DeliveryPricingHttpTest, DeliveryPersistenceTest, WarehouseApiDatabaseTest | Отказ до отправки, запрос тарифа для каждой строки, округление, сбой второй строки, конкурирующий повтор и запись в очередь |
+| Товары, корзины, заявки | ShopCodecTest, CartComponentTest, StoreApiDatabaseTest | Поздний приход, версии, отказ без частичного списания, одна покупка последней единицы, ключи по магазинам, откат и повтор отправки |
 | Браузер и STORE | HtmlE2ETest | Пополнение с переоценкой, выкуп всего остатка и повтор оформления после потери ответа |
 | Заявка до сообщения Kafka | UiOrderKafkaE2ETest | Один или два товара, цена с наценкой, сумма, остатки в каталоге и STORE, состав `OrderSubmitted` |
 
-[В пяти сценариях Kotlin](docs/testing-pyramid.md#структура-автотестов-на-kotlin) поставщик и покупатель действуют через браузер. Для проверки тарифа тест сравнивает цену на витрине с заранее рассчитанной. Добавление в корзину оставляет остаток прежним. После оформления тест проверяет списание. Покрытие отдельных операций с тарифными правилами остаётся в Java-тестах TARIFFS.
+[В пяти сценариях Kotlin](docs/testing-pyramid.md#структура-автотестов-на-kotlin) поставщик и покупатель действуют через браузер на одном стенде. Тест сравнивает цену на витрине с заранее рассчитанной, затем проверяет остаток до и после оформления. В сервисных тестах обработчик получает событие напрямую. При повторном расчёте тест сам вызывает обработчик. [Что остаётся проверить](docs/test-scenarios.md#где-заканчиваются-доказательства).
+
+Для [согласованного запуска](AGENTS.md#тесты) только компонента STORE без БД выполните `mvn -pl store-service "-Dgroups=component" clean test`. Для проверки транзакций STORE с Docker используйте `mvn -pl store-service "-Dgroups=component-integration" clean test`.
 
 ## Ручная проверка от поставки до заявки
 
@@ -422,7 +424,7 @@ REST работает через Rest Assured Response и сервисные DAO
 
 ## История проверок тарифных правил в Kotlin
 
-8 октября 2026 года на JDK 21 и работающем `shop-runtime` прошли девять проверок публичного API. 9 октября к ним добавили 12 проверок с прямым доступом к PostgreSQL. Тогда прошли все 21 сценарий. 30 декабря оба набора удалены из `e2e-tests`. Эти результаты относятся к прежней версии. [Действующие проверки CRUD в Java](docs/testing-pyramid.md#общие-данные-и-девять-сценариев-crud).
+8 октября 2026 года на JDK 21 и работающем `shop-runtime` прошли девять проверок публичного API. 9 октября к ним добавили 12 проверок с прямым доступом к PostgreSQL. Тогда прошли все 21 сценарий. 30 декабря оба набора удалены из `e2e-tests`. Эти результаты относятся к прежней версии. [Действующие проверки CRUD в Java](docs/testing-pyramid.md#что-стало-с-девятью-операциями-tariffs).
 
 9 октября 2026 сервисные Java-тесты разнесены по пакетам `pyramid.logic/module/http/database`. Во всех трёх сервисах добавлен `pyramid.api_database`: реальные MVC-контроллеры и PostgreSQL Testcontainers с production Flyway, SQL-подготовка и независимая проверка изменений. STORE — 14 новых сценариев, TARIFFS — 12, WAREHOUSE — 9. Kafka и защищённые E2E не изменены. Полный реестр ID, границы и команды — в `docs/testing-pyramid.md`.
 

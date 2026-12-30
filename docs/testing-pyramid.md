@@ -1,97 +1,63 @@
-# Учебный набор уровней тестирования
+# Пирамида тестирования магазина
 
-[Бизнес-правила магазина](business-rules.md) · [Сценарии CASES-01–34](../CASES.md#сценарии) · [Запуск](../README.md#проверки)
+[Как выбрать проверки](test-design.md) · [Таблицы по функциям](test-scenarios.md) · [Бизнес-правила](business-rules.md) · [CASES-01–34](../CASES.md#сценарии) · [Запуск](#запуск)
 
-## Состав проверок для V5
+Это указатель по исходникам. Номера В1, Т1, Н2 и другие ведут к строкам таблиц. Номера CASES относятся к поведению магазина, Allure ID к пяти сквозным тестам. Один метод с несколькими наборами данных даёт несколько запусков. Состав тестов и результаты прогона учитываем отдельно.
 
-| Набор | Число проверок | Что проверяет |
-| --- | --- | --- |
-| Java | 263 | 69 контрактных проверок, 102 в STORE, 63 в TARIFFS, 29 в WAREHOUSE |
-| JavaScript | 4 | Проверка UUID и нормализация денежных значений в форме |
-| Kotlin с браузером | 5 | Три сценария `HtmlE2ETest` и два сценария `UiOrderKafkaE2ETest` с проверкой сообщения заявки |
+**Попробуйте на примере корзины.** Найдите [Р2](test-scenarios.md#изменение-корзины). При пяти единицах в наличии открываем `CartComponentTest.refusesExcessWithoutChangingVersion`. Если STORE сначала попробует записать шесть, а потом откажет, увидим лишнюю команду. Теперь откройте `StoreApiDatabaseTest.independentCartsCanEachHoldTheFullStock`. Здесь видно, что в двух корзинах может лежать по пять, в магазине по-прежнему пять, а отказ не увеличил версию. В [Б4](test-scenarios.md#покупка-в-браузере) покупатель выкупает все пять единиц. Наконец можно проверить, что страница не даёт добавить товар при нулевом остатке.
 
-Количество проверок Java и JavaScript взято из [прогона V5](https://github.com/golenev/store-app-microservices/actions/runs/52604596017). Состав Kotlin указан по исходникам после сокращения набора 30 декабря 2026 года. Результаты прежних прогонов относятся к другим версиям. Номера CASES обозначают бизнес-сценарии, один сценарий может проверяться несколькими тестами на разных уровнях.
+## Unit / Pure Functions
 
-## Типы товаров и UUID
+В сервисах используем тег `unit`. Передаём значения прямо функции, проверяем точный результат или отказ. У нескольких функций нет публичного метода, поэтому тест вызывает их через `ReflectionUtils`. При переименовании такого метода потребуется изменить и тест.
 
-- В `DeliveryProductTest`, `ShopCodecTest` и `TariffCrudMockitoTest` модульные проверки перебирают значения перечисления `ProductType`. Проверки контракта сопоставляют категории со схемой JSON. Неверные коды продукта, старый FOOD и повтор одного UUID в разных регистрах проверяются отдельно.
-- `TariffApiDatabaseTest.quotesCityRates` проверяет 15 ценовых диапазонов для каждого из двух городов на реальной PostgreSQL после применения миграций.
-- В E2E для каждого товара создаётся новый UUID. При пополнении сохраняются UUID и тип `NON_FOOD`. Отдельная браузерная проверка всех четырёх категорий и кнопки генерации UUID исключена из набора.
+- [StorePureLogicTest](../store-service/src/test/java/com/shop/store/pyramid/logic/StorePureLogicTest.java) проверяет цену `100.05`, ноль и лишнюю цифру после запятой.
+- [WarehousePureLogicTest](../warehouse-service/src/test/java/com/shop/warehouse/pyramid/logic/WarehousePureLogicTest.java) проверяет пробел в идентификаторе и длины 64 и 65 символов.
+- [TariffPureLogicTest](../tariffs-service/src/test/java/com/tariffs/pyramid/logic/TariffPureLogicTest.java) проверяет запись нулевой ставки, удаление лишних нулей и сохранение шести значимых знаков (Н1).
+- [common.test.js](../ui-tests/common.test.js) вызывает функции формы поставщика без браузера (В1, В2).
 
-## Расчёт наценки на каждую строку
+**Что доказывают контракты.** В отдельном модуле [EventContractTest](../contract-tests/src/test/java/com/shop/contracts/EventContractTest.java) и [HttpContractTest](../contract-tests/src/test/java/com/shop/contracts/HttpContractTest.java) проверяют [примеры и описания v1](../contract-tests/contracts/README.md) локально. Объект проверки на уровне Unit здесь сам контракт. Если убрать `deliverySequence` из примера, схема должна его отклонить. Чтобы убедиться, что STORE применит приходы в правильном порядке, нужен К2. В состав запуска по тегам сервисов модуль контрактов не входит.
 
-`DeliveryPricingHttpTest.requestsQuoteForEachLine` запускает обработку двух строк с одинаковыми условиями. Настоящий HTTP-клиент WAREHOUSE обращается к локальному серверу, который меняет ставку между запросами. Тест проверяет число запросов, цены и версии правил до передачи на сохранение. База WAREHOUSE в этой проверке не участвует.
+## Component
 
-`TariffApiDatabaseTest.quotesCurrentRuleOnEveryRequest` выполняет одинаковые GET через MockMvc до и после прямых изменений в PostgreSQL. Проверяет заголовок `Cache-Control: no-store`, версию, ставку и ошибку после удаления правила.
+Тег `component`. Обработчики и разбор входа настоящие. Для сетевых вызовов и хранилищ подставляем ответы. Docker не нужен.
 
-## Справочник магазинов
+- [DeliveryProductTest](../warehouse-service/src/test/java/com/shop/warehouse/pyramid/logic/DeliveryProductTest.java) проверяет UUID, тип и количество до отправки, отличает ошибку строки от неверной версии сообщения и ключа (В1, В3, В4, П2, П3).
+- [DeliveryPricingComponentTest](../warehouse-service/src/test/java/com/shop/warehouse/pyramid/module/DeliveryPricingComponentTest.java) при отказе на втором товаре проверяет, что WAREHOUSE назначает повтор и не пытается провести часть поставки (Ц3).
+- [TariffComponentTest](../tariffs-service/src/test/java/com/tariffs/pyramid/module/TariffComponentTest.java) вызывает контроллер через MockMvc. Проверяет выбор ошибки при 0 и 2 совпадениях, ставку при 1, отказ хранилища, проверку диапазона и команды репозиторию при 999 и 1000 правилах (В4, Т1–Т5, Н2, Н6).
+- [ShopCodecTest](../store-service/src/test/java/com/shop/store/pyramid/logic/ShopCodecTest.java) проверяет разбор JSON, типы и ограничения вложенных полей, время, суммы, дубли и контрольную сумму поставки (В4, К1–К3, Р1). Готовая модель скрыла бы разницу между числом и строкой в запросе.
+- [CartComponentTest](../store-service/src/test/java/com/shop/store/pyramid/module/CartComponentTest.java) проверяет команды на изменение количества при остатке пять и отказ при закрытой корзине (Р2, О5).
 
-Магазины создаёт только Flyway. STORE проверяет выбор двух магазинов независимо от наполнения каталога и запрет удаления пустого магазина. WAREHOUSE проверяет неизменность привязки к городу при работающем счётчике поставок. Пять браузерных сценариев используют магазин `S-1`.
+## Component-Integration
 
-В STORE 12 сценариев проверяют JPA напрямую. В WAREHOUSE одна проверка обращается к справочнику через SQL. Автотесты не создают собственные магазины. При изменении тарифов тестовый город изолирует правила в TARIFFS и не добавляет запись в справочники STORE или WAREHOUSE.
+Тег `component-integration`. Выбор зависимости определяется тем, где можно увидеть ошибку.
 
-## Перевод STORE на JPA
+### HTTP без БД
 
-14 API-сценариев STORE сохранены и переведены на JPA-подготовку/чтение PostgreSQL. Рядом добавлены 11 `STORE-JPA-001`–`011`: прямые транзакционные проверки приходов, цен, атомарности после flush, конкуренции, UNIQUE и outbox. Они находятся в `StoreApiDatabaseTest` с тегом `api-database`, но новые методы проверяют сервисы/репозитории напрямую и не объявляются HTTP-проверками. SQL-схему создаёт production Flyway, Hibernate использует validate; H2 и Kafka не применяются.
+[DeliveryPricingHttpTest](../warehouse-service/src/test/java/com/shop/warehouse/pyramid/http/DeliveryPricingHttpTest.java) запускает локальный сервер на свободном порту. Настоящий `TariffClient` WAREHOUSE отправляет запрос для каждой строки, читает ставку и версию, округляет цену и обрабатывает ошибки (Ц1, Ц2, Ц5). Сервер задаёт ответы. В этом тесте не выполняется SQL выбора наценки, цены проверяются перед передачей на сохранение.
 
-На момент перехода на JPA набор STORE включал 61 проверку логики, 14 сценариев API/JPA и 11 прямых проверок JPA/PostgreSQL, всего **86 запусков**. Общий набор на Java включал **202 запуска**. До последнего дополнения прошёл полный `verify` (**201/201**), затем отдельно STORE `verify` (**86/86**), без ошибок и пропусков. Остальные модули после полного прогона не менялись. На этом этапе Kotlin E2E локально не запускались.
+### PostgreSQL в Testcontainers
 
-Проверяемые методы перечислены в CASES; учебное объяснение, команды и ограничения — [store-jpa.md](store-jpa.md).
+Сервисы используют отдельные базы `postgres:16-alpine` с миграциями Flyway. MockMvc выполняет маршрутизацию и преобразование JSON без сетевого порта. При проверке записи после окончания транзакции читаем состояние заново. Для конкуренции тесты удерживают строку и наблюдают ожидание блокировки. Вызов обработчика с входным JSON не подтверждает доставку через Kafka.
 
-## Входной контракт STORE
+- [TariffApiDatabaseTest](../tariffs-service/src/test/java/com/tariffs/pyramid/api_database/TariffApiDatabaseTest.java) проверяет 15 начальных диапазонов каждого города, пересечение диапазонов и чтение после PUT и DELETE. Отдельный код города изолирует изменения от исходных ставок (Т1–Т5, Н2–Н5).
+- [WarehouseApiDatabaseTest](../warehouse-service/src/test/java/com/shop/warehouse/pyramid/api_database/WarehouseApiDatabaseTest.java) проверяет API чтения и повтора расчёта, защиту справочника и владельца расчёта (П4, Ц4).
+- [DeliveryPersistenceTest](../warehouse-service/src/test/java/com/shop/warehouse/pyramid/api_database/DeliveryPersistenceTest.java) проверяет приёмку, конфликты, отказ с сохранением исходных полей, повторный расчёт и очередь отправки (П1–П3, Ц3, Ц4, С1). Расчёт запускает сам тест. Оба класса WAREHOUSE используют контейнер контекста Spring и удаляют данные только своих поставок.
+- [StoreApiDatabaseTest](../store-service/src/test/java/com/shop/store/pyramid/api_database/StoreApiDatabaseTest.java) проверяет [записи JPA и границы транзакций](store-jpa.md), каталог, две корзины, конкуренцию за товар, повторы ключей, откат и очередь отправки (К1–К5, Р1–Р4, О1–О5, Д1, Д2, Д4, С1, С2). Для О4 только в контейнере теста вводим запрет на вставку в `store_outbox` и снимаем его после попытки оформления.
 
-`com.shop.store.pyramid.logic.ShopCodecTest` содержит **72 запуска** с тегом `logic`. DTO читаются напрямую через Jackson; Bean Validation проверяет поля и связанные условия. Spring, HTTP, БД и Kafka в этом классе не запускаются. Проверяются строгие JSON-типы, пропущенные/null/лишние/повторные поля, границы quantity/version, UUID/UTC, уникальность строк/продуктов, денежные значения и расчёт цены, размер поставки, Unicode, изоляция общего mapper и чтение снимка корзины. Контрольная сумма зафиксирована для поставки с UUID товара. Перестановка строк и масштаб наценки не меняют сумму, изменение содержимого меняет.
+STORE очищает данные сценариев в контейнере между тестами. В обоих сервисах магазины S-1 и S-2 созданы миграциями и сохраняются. Рабочие базы Docker Compose этим тестам не нужны.
 
-Ещё три теста `StorePureLogicTest` проверяют цену в `ShopInputValidator`. Вместе с `ShopCodecTest` это 75 проверок логики. В STORE также есть 15 проверок API с PostgreSQL и 12 прямых проверок JPA.
+### Что стало с девятью операциями TARIFFS
 
-В TARIFFS девять сценариев CRUD сопоставлены на трёх уровнях Java-тестов с Mockito, WireMock и PostgreSQL. Отдельный класс `TariffApiDatabaseTest` проверяет запросы через MockMvc и состояние PostgreSQL. Номера TAR-CRUD относятся к этому учебному набору и отличаются от номеров CASES.
+- `TAR-CRUD-001–004`. Создание, чтение, замена и удаление проверяются через API с независимым чтением БД. Проверки лимита и порядка блокировок остались у компонента.
+- `005–007`. Для трёх маршрутов компонент проверяет ответ 404. При реальном GET отсутствие строки видно после удаления. Для PUT и DELETE дополнительно проверяем сохранность соседнего правила в БД.
+- `008–009`. Для равных границ при POST и PUT проверяем 400 до первого вызова репозитория. При замене существующего правила дополнительно сверяем прежние колонки и версию через SQL и GET.
+- `010–012`. Сохранили прямое изменение, удаление через SQL и чтение списка.
 
-Часть прежних сквозных проверок отказов удалена при пересмотре набора. Проверки гонок за остаток, повторов ключа и отката в STORE работают с PostgreSQL. Для них не требуются браузер и Kafka. [Что проверяют отдельные наборы](../CASES.md#актуальное-покрытие).
+Отдельный прогон операций с базой через те же сервисы дублировал проверку через API. Клиент управления правилами для WireMock существовал только в тестах. У приложения есть HTTP-клиент для запроса наценки, его проверяем в WAREHOUSE.
 
-## Как различаются уровни
+## E2E
 
-| Уровень | Что работает своим кодом | Что подменено | Какие ошибки можно обнаружить |
-| --- | --- | --- | --- |
-| Чистая логика, `logic` | Форматирование ставки, проверка цены и идентификатора | Внешних вызовов нет | Неверный формат, изменение точности, неправильная граница |
-| Модуль, `module` | TariffRuleService и Bean Validation | TariffRuleRepository через Mockito | Неправильная реакция сервиса, параметры сохранения, лишние вызовы |
-| HTTP, `http` | Учебный TariffRulesHttpClient, RestClient, Jackson и HTTP-сервер WireMock | Сервер задаёт ответы вместо TARIFFS | Неверный метод/путь/тело запроса, чтение ответа, преобразование статуса и кода ошибки |
-| PostgreSQL, `database` | TariffRuleService, транзакционный прокси Spring, репозиторий, миграции и движок PostgreSQL | Внешние сервисы не участвуют | SQL, сохранение полей и версий, отсутствие записи после отказа |
-| API и БД, `api_database` | MVC-контроллеры, сервис и PostgreSQL с миграциями | Соседние сервисы и Kafka не запускаются | Расхождения между HTTP-ответом и состоянием БД |
-| Сквозные сценарии, `e2e-tests` | Браузер, три сервиса, PostgreSQL и Kafka | В одном сценарии прокси портит первый ответ оформления | Проблемы с ценой, остатком, повторной отправкой или передачей заявки |
-
-Testcontainers создаёт отдельную PostgreSQL со своей схемой и данными. Успешный ответ Mockito не доказывает, что SQL выполнен. Сервисные проверки с PostgreSQL позволяют независимо прочитать сохранённое состояние.
-
-`ReflectionUtils` находит и вызывает существующие функции. Он не создаёт Spring beans, не подменяет зависимости и не активирует `@Transactional`. Выбраны функции, работающие только с входными значениями. У formatRate и price открывается private-доступ; identifier публичный и мог бы вызываться напрямую. Имена методов проверяются при запуске, поэтому переименование private-функции требует обновления теста.
-
-Сопоставление одинаковых сценариев на нескольких уровнях используется для обучения. Для сквозного теста важен весь путь товара от формы поставщика до изменения остатка. В двух случаях тест дополнительно читает опубликованную заявку из Kafka.
-
-## Общие данные и девять сценариев CRUD
-
-Исходное правило: NON_FOOD, RUB, lowerBound=0.00, upperBound=500.00, markupRate=0.20. Полная замена: DRY_FOOD, RUB, lowerBound=5.00, upperBound=null, markupRate=0.30. Ошибочный ввод: границы 100.00 и 100.00. null верхнего предела означает отсутствие верхней границы, а не отсутствие поля запроса.
-
-Для проверок тарифных правил Java-тесты используют изолированные данные. В сценариях Mockito ответы репозитория задаёт тест, в HTTP-сценариях ответы сервера задаёт WireMock. В проверках с PostgreSQL состояние читается после завершения транзакции.
-
-| ID сценария | Исходное состояние, действие и результат | Метод на уровнях Mockito, WireMock и PostgreSQL |
-| --- | --- | --- |
-| TAR-CRUD-001 | Создать исходное правило. UUID задан сервером, version=1, все поля сохранены | createsRule |
-| TAR-CRUD-002 | Правило версии 1 существует. Прочитать по UUID: все поля совпадают | readsRule |
-| TAR-CRUD-003 | Заменить правило целиком: UUID прежний, version=2, все новые поля и null сохранены | replacesRule |
-| TAR-CRUD-004 | Удалить существующее правило. Чтение возвращает NOT_FOUND/404 | deletesRule |
-| TAR-CRUD-005 | Прочитать отсутствующий UUID: NOT_FOUND/404 | rejectsMissingRead |
-| TAR-CRUD-006 | Заменить отсутствующий UUID: NOT_FOUND/404, запись не создаётся | rejectsMissingUpdate |
-| TAR-CRUD-007 | Удалить отсутствующий UUID: NOT_FOUND/404 | rejectsMissingDelete |
-| TAR-CRUD-008 | Создать правило с равными границами: VALIDATION_ERROR/400, новых правил нет | rejectsInvalidCreate |
-| TAR-CRUD-009 | Заменить существующее правило вводом с равными границами: VALIDATION_ERROR/400, исходные поля и version сохранены | rejectsInvalidUpdate |
-
-Для каждой строки есть идентификаторы с суффиксами `-MOCK`, `-HTTP` и `-DB`. Например, полная замена представлена сценариями `TAR-CRUD-003-MOCK`, `TAR-CRUD-003-HTTP` и `TAR-CRUD-003-DB`.
-
-| Суффикс ID | Исходный файл | Подготовка и проверка состояния |
-| --- | --- | --- |
-| MOCK | [TariffCrudMockitoTest](../tariffs-service/src/test/java/com/tariffs/pyramid/module/TariffCrudMockitoTest.java) | Явные ответы Mockito; реальная валидация; проверка вызовов репозитория |
-| HTTP | [TariffCrudWireMockTest](../tariffs-service/src/test/java/com/tariffs/pyramid/http/TariffCrudWireMockTest.java) | Реальные запросы учебного клиента; ответы и состояние списка заданы WireMock; точная проверка метода, пути и тела |
-| DB | [TariffCrudPostgresTest](../tariffs-service/src/test/java/com/tariffs/pyramid/database/TariffCrudPostgresTest.java) | Production Flyway и сервис; отдельный контейнер; чтение после завершения транзакции |
-
-В PostgreSQL-наборе Spring создаёт только datasource, JdbcTemplate, репозиторий, Validator и транзакционный сервис. Тест не оборачивается общей откатываемой транзакцией: последующий get проверяет результат уже завершённого вызова. Девять сценариев подтверждают перечисленные результаты; они не доказывают конкурентную безопасность или восстановление после рестарта.
+Один стенд с браузером, тремя сервисами, их базами и Kafka. [Пять путей Б1–Б5](test-scenarios.md#покупка-в-браузере) показывают совместную работу магазина. [Пробелы и ограничения](test-scenarios.md#где-заканчиваются-доказательства) включают перезапуски, сбои отправки и независимость двух браузерных сессий.
 
 ## Структура автотестов на Kotlin
 
@@ -110,45 +76,30 @@ Testcontainers создаёт отдельную PostgreSQL со своей сх
 - [DriverConfig](../e2e-tests/src/main/kotlin/org/golenev/ui/config/DriverConfig.kt) настраивает Selenide и прокси. Действия на страницах находятся в `ui/pages`, обработчик Allure и расширения `name` в `ui/allure`.
 - [DbFactory](../e2e-tests/src/main/kotlin/org/golenev/db/DbFactory.kt) подключается к STORE. `InventoryDao` ищет остаток по магазину и UUID товара, `StockExpensesDao` читает списания по идентификатору позиции. В БД тесты только читают данные. Для каждой поставки приложение формирует новый `deliveryId`. Поставки, корзины и заявки сохраняются после прогона.
 
-## Граница WireMock
-
-В production WAREHOUSE есть TariffClient для GET /tariffs/quote, но нет HTTP-клиента CRUD. Для сохранения одинаковых девяти CRUD-сценариев добавлен отдельный учебный [TariffRulesHttpClient](../tariffs-service/src/test/java/com/tariffs/pyramid/http/TariffRulesHttpClient.java) только в src/test. Он выполняет запросы своим кодом; WireMock возвращает явно заданные ответы. Production-код ради примера не меняется.
-
-В этом наборе ответ на отказ и версию 2 при замене задаёт WireMock. Проверяются обработка ответа учебным клиентом и исходящий запрос вплоть до `upperBound=null` в JSON. Сохранение и откат проверяют тесты с PostgreSQL.
-
-WireMock и PostgreSQL — направления интеграционного тестирования: первое проверяет HTTP-границу, второе SQL-границу. PostgreSQL не является обязательным «следующим уровнем» после WireMock. В обоих случаях приложение целиком поднимать необязательно.
-
-## Независимые проверки чистой логики
-
-| ID | Вход и ожидаемый результат | Файл и метод |
-| --- | --- | --- |
-| STORE-LOGIC-001 | Цена 100.05 сохраняется без изменения | [StorePureLogicTest](../store-service/src/test/java/com/shop/store/pyramid/logic/StorePureLogicTest.java), preservesExactPrice |
-| STORE-LOGIC-002 | Цена 0.00 отклоняется как VALIDATION_ERROR | StorePureLogicTest, rejectsZeroPrice |
-| STORE-LOGIC-003 | Цена 100.005 отклоняется, а не округляется | StorePureLogicTest, rejectsExcessPrecision |
-| WH-LOGIC-001 | Идентификатор D-1 сохраняется | [WarehousePureLogicTest](../warehouse-service/src/test/java/com/shop/warehouse/pyramid/logic/WarehousePureLogicTest.java), acceptsIdentifier |
-| WH-LOGIC-002 | D 1 отклоняется из-за пробела | WarehousePureLogicTest, rejectsWhitespace |
-| WH-LOGIC-003 | 64 символа принимаются, 65 отклоняются | WarehousePureLogicTest, checksLengthBoundary |
-| TAR-LOGIC-001 | Ставка 0.200000 превращается в 0.20 | [TariffPureLogicTest](../tariffs-service/src/test/java/com/tariffs/pyramid/logic/TariffPureLogicTest.java), removesTrailingZeros |
-| TAR-LOGIC-002 | Ставка 0.123456 сохраняет все цифры | TariffPureLogicTest, preservesFractionalPrecision |
-| TAR-LOGIC-003 | Нулевая ставка форматируется как 0.00 | TariffPureLogicTest, formatsZero |
-
-Эти девять методов не связаны с CRUD-ID. Они показывают расчёты и валидацию отдельных значений; выполнение ручек, SQL и взаимодействие компонентов не проверяются.
-
 ## Запуск
 
-JDK 21 обязателен. Из корня репозитория:
+Команды выполняются из корня проекта после [согласования прогона](../AGENTS.md#тесты). Для сервисов нужны JDK 21 и Maven. При первом запуске после смены набора используйте `clean`, чтобы не запустить старые скомпилированные классы.
+
+Для отдельных функций, локальной проверки контрактов и компонентов без Docker можно выбрать нужную команду.
 
 ```shell
-# Контрактный модуль
-mvn -pl contract-tests test
-# Чистая логика и Mockito без Docker
-mvn -pl store-service,tariffs-service,warehouse-service "-Dgroups=logic,module" test
-# Девять HTTP-сценариев с WireMock без Docker
-mvn -pl tariffs-service -Dgroups=http test
-# Девять PostgreSQL-сценариев; Docker обязателен
-mvn -pl tariffs-service -Dgroups=database test
-# Контракты и весь сервисный набор
-mvn test
+mvn -pl store-service,tariffs-service,warehouse-service "-Dgroups=unit" clean test
+npm --prefix ui-tests run test:unit
+mvn -pl contract-tests clean test
+mvn -pl store-service,tariffs-service,warehouse-service "-Dgroups=component" clean test
+```
+
+Для проверки только HTTP-клиента WAREHOUSE не требуется Docker.
+
+```shell
+mvn -pl warehouse-service "-Dtest=DeliveryPricingHttpTest" clean test
+```
+
+Для уровня Component-Integration или полного набора Java нужен работающий Docker. Выберите одну команду.
+
+```shell
+mvn -pl store-service,tariffs-service,warehouse-service "-Dgroups=component-integration" clean test
+mvn clean verify
 ```
 
 Для [согласованного запуска](../AGENTS.md#тесты) пяти E2E нужны JDK 21, Chrome и отдельный стенд с исходными тарифами. Из корня проекта в PowerShell выполните
@@ -159,87 +110,3 @@ docker compose up -d --build --wait
 ```
 
 В Linux после запуска стенда выполните `bash e2e-tests/gradlew -p e2e-tests test`. По умолчанию тесты используют STORE на `http://localhost:6789`, PostgreSQL на `localhost:34567` и Kafka на `localhost:9092`. Для настройки одного стенда используются `E2E_STORE_URL`, `E2E_POSTGRES_PORT` и `E2E_KAFKA`.
-
-## Исторические результаты проверок
-
-7 октября 2026 на JDK 21:
-
-- Чистый Maven clean verify: **98/98**, без ошибок и пропусков — 62 неизменённых контрактных, 9 чистой логики, 9 Mockito, 9 WireMock, 9 PostgreSQL.
-- Девять Kotlin-проверок API тарифных правил прошли на отдельном стенде. Сохранённые на тот момент 13 E2E в этом запуске не выполнялись.
-
-8 октября 2026 года после переработки API-тестов на `shop-runtime` прошли 9 сценариев. 9 октября после добавления проверок через PostgreSQL прошёл 21 сценарий. Сопоставление сценариев и команды этих наборов были актуальны до сокращения модуля 30 декабря 2026 года. Оба набора удалены. Реализация и проверки CRUD внутри TARIFFS сохранены.
-
-## API и PostgreSQL Testcontainers в каждом сервисном модуле
-
-Существующие Java-тесты разнесены по назначению внутри `pyramid`: `logic` — отдельные функции; `module` — Mockito; `http` — учебный клиент с WireMock; `database` — сервис и SQL без MVC. Перенос меняет только package и путь, ID и сценарии сохраняются. Классы, которых прежде не было в STORE и WAREHOUSE, не объявляются существующими.
-
-В каждом сервисе добавлен `pyramid.api_database`: настоящий Spring MVC, контроллеры и обработчики ошибок, production-сервисы и миграции Flyway, настоящая PostgreSQL в отдельном контейнере `postgres:16-alpine`. MockMvc выполняет маршрутизацию, чтение запроса, сериализацию и обработку ошибок без TCP-порта. Это интеграционные проверки API и БД одного сервиса; отдельный контейнер базы не превращает их в unit-тесты и не заменяет запуск развёрнутого приложения.
-
-Изменения фиксируются до запроса. После операций API тест независимо читает базу. Обратный путь проверяет, как API отражает прямое изменение данных. STORE выполняет сценарии по очереди в собственном контейнере и очищает изменяемые данные S-1 между ними. Гонки внутри одного теста по-прежнему запускаются параллельно. WAREHOUSE выдаёт поставке уникальный ID и очередной номер приёмки, затем удаляет только данные этой поставки. Справочники S-1 и S-2 сохраняются. TARIFFS использует отдельные тестовые города. Эти тесты не затрагивают базы Docker Compose.
-
-| Сервис | Новый API-класс | Сценариев | Область |
-| --- | --- | --- | --- |
-| STORE | [StoreApiDatabaseTest](../store-service/src/test/java/com/shop/store/pyramid/api_database/StoreApiDatabaseTest.java) | 15 API и 12 JPA | Список магазинов, каталог, корзина, оформление, идемпотентность, хранение и конкуренция |
-| TARIFFS | [TariffApiDatabaseTest](../tariffs-service/src/test/java/com/tariffs/pyramid/api_database/TariffApiDatabaseTest.java) | 29 | CRUD, прямые UPDATE/DELETE с последующим GET, чтение списка, повторный запрос наценки, все типы и диапазоны цен двух городов |
-| WAREHOUSE | [WarehouseApiDatabaseTest](../warehouse-service/src/test/java/com/shop/warehouse/pyramid/api_database/WarehouseApiDatabaseTest.java) | 9 API и 1 проверка БД | Чтение поставки, повтор расчёта, чужие записи, конфликт POSTED, срок захвата и неизменность городов |
-
-WAREHOUSE не предоставляет PUT и DELETE для поставок. Тесты этого уровня подготавливают состояние через SQL и читают его через GET. Kafka, фоновые обработчики и соседние сервисы не запускаются. Отказ до отправки неверного UUID отдельно проверяет `DeliveryProductTest.rejectsInvalidProductIdBeforePublishing`. Путь через `POST /technical/deliveries` с реальной Kafka проверяют браузерные сценарии. TARIFFS использует настоящий сервис расчёта и PostgreSQL.
-
-### ID новых сервисных проверок
-
-| ID | Проверяемое поведение | Метод |
-| --- | --- | --- |
-| STORE-API-DB-001 | созданная корзина сохраняется открытой с версией 0 | createsCart |
-| STORE-API-DB-002 | корзина из SQL читается с позицией и точной суммой | readsPreparedCart |
-| STORE-API-DB-003 | изменение количества позиции фиксируется без резервирования остатка | updatesLine |
-| STORE-API-DB-004 | удаление позиции фиксируется с однократным увеличением версии | deletesLine |
-| STORE-API-DB-005 | чтение отсутствующей корзины не создаёт строку | rejectsMissingCart |
-| STORE-API-DB-006 | изменение отсутствующей корзины отклоняется без записи позиции | rejectsMissingUpdate |
-| STORE-API-DB-007 | удаление отсутствующей позиции сохраняет версию корзины | rejectsMissingDelete |
-| STORE-API-DB-008 | нулевое количество отклоняется без изменения корзины | rejectsInvalidQuantity |
-| STORE-API-DB-009 | устаревшая версия отклоняется без изменения позиции | rejectsStaleVersion |
-| STORE-API-DB-010 | прямое изменение позиции становится видимым при чтении | readsDirectlyUpdatedLine |
-| STORE-API-DB-011 | прямое удаление позиции становится видимым при чтении | readsDirectlyDeletedLine |
-| STORE-API-DB-012 | каталог возвращает все поля подготовленного остатка | readsPreparedCatalog |
-| STORE-API-DB-013 | оформление сохраняет заявку и расход в одной транзакции | acceptsCart |
-| STORE-API-DB-014 | повтор оформления возвращает ту же заявку без нового расхода | replaysAcceptedCart |
-| STORE-API-DB-015 | настройки возвращают оба магазина, а остаток Москвы не попадает в каталог Петербурга | showsBothStoresRegardlessOfStock |
-| STORE-JPA-012 | база запрещает удаление магазина даже без связанных товаров | protectsStoreWithoutStock |
-| TAR-CRUD-001-API-DB | создание сохраняет все колонки версии 1 | createsRule |
-| TAR-CRUD-002-API-DB | подготовленная строка читается через контроллер | readsRule |
-| TAR-CRUD-003-API-DB | замена фиксирует новые условия и версию 2 | replacesRule |
-| TAR-CRUD-004-API-DB | удаление убирает строку и делает правило недоступным | deletesRule |
-| TAR-CRUD-005-API-DB | чтение отсутствующего правила отклоняется без создания строки | rejectsMissingRead |
-| TAR-CRUD-006-API-DB | замена отсутствующего правила отклоняется без создания строки | rejectsMissingUpdate |
-| TAR-CRUD-007-API-DB | удаление отсутствующего правила отклоняется без создания строки | rejectsMissingDelete |
-| TAR-CRUD-008-API-DB | пустой диапазон не создаёт правило | rejectsInvalidCreate |
-| TAR-CRUD-009-API-DB | отказ замены сохраняет все исходные колонки | rejectsInvalidUpdate |
-| TAR-CRUD-010-API-DB | прямые изменения SQL становятся видимыми через GET | readsDirectUpdate |
-| TAR-CRUD-011-API-DB | прямое удаление SQL становится видимым через GET | readsDirectDelete |
-| TAR-CRUD-012-API-DB | список содержит все поля подготовленного правила | listsPreparedRule |
-| TARIFF-QUOTE-001 | Ставка и версия меняются сразу после изменения правила в БД, удаление даёт 404 | quotesCurrentRuleOnEveryRequest |
-| WH-API-DB-001 | подготовленная поставка читается со всеми исходными полями | readsPreparedDelivery |
-| WH-API-DB-002 | повтор расчёта фиксирует немедленную попытку в базе данных | schedulesRetry |
-| WH-API-DB-003 | чтение отсутствующей поставки не создаёт запись | rejectsMissingRead |
-| WH-API-DB-004 | повтор отсутствующей поставки не создаёт запись | rejectsMissingRetry |
-| WH-API-DB-005 | повтор уже оприходованной поставки отклоняется без изменения | rejectsPostedRetry |
-| WH-API-DB-006 | повтор расчёта сохраняет действующую аренду попытки | preservesLeaseOnRetry |
-| WH-API-DB-007 | прямое изменение строки поставки видно при чтении | readsDirectUpdate |
-| WH-API-DB-008 | прямое удаление поставки делает её недоступной | rejectsDirectDelete |
-| WH-API-DB-009 | поставка чужого магазина не раскрывается | rejectsOtherStore |
-| WH-DB-001 | счётчик приёмки изменяем, замена города запрещена | protectsCitiesWhileAllowingDeliverySequence |
-
-Все новые тесты и явно объявленные методы сопровождаются Javadoc: исходное состояние, действие и инвариант. Это Java-интеграционные тесты JUnit; Allure-обвязка Kotlin E2E в них не переносится.
-
-Запуск из корня на JDK 21 при работающем Docker:
-
-```shell
-# Только новые API↔БД проверки всех трёх сервисов
-mvn -pl store-service,tariffs-service,warehouse-service -Dgroups=api-database test
-# Весь Java-набор, включая контрактный модуль и прежние уровни
-mvn clean verify
-```
-
-Ниже приведён результат этапа от 9 октября 2026 года. [Состав проверок для V5](#состав-проверок-для-v5) учитывает последующие изменения.
-
-Проверка сервисного дополнения 9 октября: полный `mvn clean verify` на JDK 21 — **133/133**, без ошибок и пропусков. В том числе 35 новых API↔PostgreSQL проверок (STORE 14, TARIFFS 12, WAREHOUSE 9), 62 неизменённых контракта и 36 прежних сервисных проверок. Для шести перенесённых классов подтверждено, что изменилась только строка package. Production и Kotlin E2E не изменены; Kotlin-прогон повторно не запускался. Фактическая команда использовала `-o -B -ntp -s target/service-api-maven-settings.xml` и заполненный кеш; локальный пустой settings не входит в Git.

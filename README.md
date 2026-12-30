@@ -47,6 +47,10 @@ docker compose up -d --build
 
 ## Проверки
 
+Начните с [методики отбора проверок](docs/test-design.md). Затем выберите [таблицу для одной функции](docs/test-scenarios.md) и откройте [соответствующие тесты](docs/testing-pyramid.md). Над каждым тестом указано, какую ошибку помогает заметить выбранный уровень.
+
+Четыре уровня магазина включают отдельные функции, компоненты без БД, компоненты с PostgreSQL или настоящим HTTP-клиентом и пять E2E на одном стенде. Например, `mvn -pl tariffs-service "-Dgroups=component" test` запускает компонентные тесты тарифов без Docker.
+
 В этом репозитории [Shop Runtime CI](.github/workflows/product-flow-test.yml) запускается вручную. Открытие и обновление PR не запускают тесты. Для проверки перед слиянием в GitHub откройте **Actions → Shop Runtime CI → Run workflow**, выберите ветку PR и подтвердите запуск.
 
 Java-тесты и проверка структуры backend (JDK 21, Maven, Python и работающий Docker):
