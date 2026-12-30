@@ -12,10 +12,10 @@ import java.util.Objects;
 import static org.assertj.core.api.Assertions.*;
 
 /**
- * Проверяет формат и допустимые значения цены магазина прямым вызовом кода. Spring, БД и Kafka не
- * запускаются.
+ * Проверяем, какие цены принимает магазин. Передаём строки прямо в функцию проверки цены без запуска Spring,
+ * базы и Kafka.
  */
-@Tag("logic")
+@Tag("unit")
 class StorePureLogicTest {
     private final ValidatorFactory factory = Validation.buildDefaultValidatorFactory();
     private final ShopInputValidator validator = new ShopInputValidator(factory.getValidator());
@@ -25,28 +25,27 @@ class StorePureLogicTest {
     void closeValidator() { factory.close(); }
 
     /**
-     * STORE-LOGIC-001. Передаёт проверке цены строку {@code 100.05}. Ожидает ту же строку со всеми цифрами и
-     * двумя знаками после точки; округление не требуется. Вызывает непубличный метод через {@code
-     * ReflectionUtils} без запуска Spring.
+     * STORE-LOGIC-001. Unit / Pure Functions. За товар просят 100,05 ₽. Напрямую вызываем функцию проверки цены
+     * и сравниваем строку 100.05 с результатом. Так заметим потерю копеек до записи в базу.
      */
-    @Test @DisplayName("STORE-LOGIC-001: корректная денежная строка сохраняется")
+    @Test @DisplayName("STORE-LOGIC-001: Цена 100,05 ₽ сохраняется с точностью до копейки")
     void preservesExactPrice() { assertThat(price("100.05")).isEqualTo("100.05"); }
 
     /**
-     * STORE-LOGIC-002. Передаёт {@code 0.00}: формат денежной строки верен, но цена должна быть положительной.
-     * Проверяет {@code VALIDATION_ERROR}, чтобы ноль не был принят.
+     * STORE-LOGIC-002. Unit / Pure Functions. Цена 0.00 записана в верном формате, но товар должен стоить
+     * больше нуля. Передаём строку в функцию и ждём VALIDATION_ERROR. Для этого сам товар в каталоге не нужен.
      */
-    @Test @DisplayName("STORE-LOGIC-002: нулевая цена отклоняется")
+    @Test @DisplayName("STORE-LOGIC-002: Магазин отклоняет нулевую цену")
     void rejectsZeroPrice() {
         assertThatThrownBy(() -> price("0.00")).isInstanceOfSatisfying(ShopException.class,
                 error -> assertThat(error.code()).isEqualTo("VALIDATION_ERROR"));
     }
 
     /**
-     * STORE-LOGIC-003. Передаёт {@code 100.005}, содержащую третью цифру после точки. Проверяет {@code
-     * VALIDATION_ERROR}; функция не должна округлять неверный ввод до допустимой цены.
+     * STORE-LOGIC-003. Unit / Pure Functions. Вместо рублей и копеек передали 100.005. Функция должна отклонить
+     * цену до округления. По сумме в денежном столбце мы бы уже не узнали, сколько цифр прислал поставщик.
      */
-    @Test @DisplayName("STORE-LOGIC-003: лишняя точность отклоняется")
+    @Test @DisplayName("STORE-LOGIC-003: Магазин отклоняет цену с тремя знаками после запятой")
     void rejectsExcessPrecision() {
         assertThatThrownBy(() -> price("100.005")).isInstanceOfSatisfying(ShopException.class,
                 error -> assertThat(error.code()).isEqualTo("VALIDATION_ERROR"));

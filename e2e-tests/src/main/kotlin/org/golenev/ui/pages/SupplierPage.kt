@@ -24,8 +24,8 @@ class SupplierPage {
     private val fresh = `$`("#new-delivery").name("Начать следующую поставку")
     private val result = `$`("#delivery-result").name("Результат приёмки поставки")
 
-    /** Открывает форму поставщика и ждёт её готовность, без фиксированной паузы запуска. */
-    @Step("Открываем страницу и ожидаем готовность")
+    /** Открывает форму и ждёт, пока поставщик сможет отправить текущую поставку или начать новую. */
+    @Step("Открываем форму поставщика")
     fun open() {
         Selenide.open("/send-to-kafka.html")
         form.shouldBe(visible)
@@ -34,15 +34,15 @@ class SupplierPage {
         }
     }
 
-    /** Явно начинает следующую поставку, не меняя её идентификатор незаметно во время заполнения формы. */
+    /** Нажимает «Новая поставка» и ждёт, пока можно будет отправить следующую поставку. */
     @Step("Начинаем новую поставку")
     fun newDelivery() {
         fresh.shouldBe(visible, enabled).click()
         submit.shouldBe(enabled)
     }
 
-    /** Вводит код вручную и заполняет остальные поля для поставки сопутствующих товаров. */
-    @Step("Заполняем товар {productId}, количество {count}, закупочная цена {purchasePrice}")
+    /** Заполняет форму для товара NON_FOOD с кодом [productId], количеством [count] и ценой [purchasePrice]. */
+    @Step("Указываем товар {productId}, количество {count} шт. и закупочную цену {purchasePrice} ₽")
     fun fill(productId: String, count: Int, purchasePrice: String, shortName: String, details: String) {
         product.shouldBe(enabled).setValue(productId).shouldHave(value(productId))
         fillDetails(ProductType.NON_FOOD, count, purchasePrice, shortName, details)
@@ -59,14 +59,14 @@ class SupplierPage {
         price.setValue(purchasePrice).shouldHave(value(purchasePrice))
     }
 
-    /** Отправляет текущее неизменяемое событие через настоящий API WAREHOUSE. */
-    @Step("Отправляем заполненную поставку")
+    /** Отправляет заполненную форму. Результат расчёта цены проверяем отдельным шагом. */
+    @Step("Отправляем поставку")
     fun send() {
         submit.shouldBe(visible, enabled).click()
     }
 
-    /** Ждёт настоящее состояние POSTED в WAREHOUSE после повтора. Приход в STORE проверяется отдельно. */
-    @Step("Проверяем оприходование поставки")
+    /** Ждёт, пока склад рассчитает цену и вернёт статус POSTED. Появление товара в магазине проверяем в каталоге. */
+    @Step("Проверяем, что склад рассчитал цену и присвоил поставке статус POSTED")
     fun checkPosted() {
         result.shouldHave(text("POSTED — цена рассчитана"), Duration.ofSeconds(40))
         generate.shouldBe(disabled)

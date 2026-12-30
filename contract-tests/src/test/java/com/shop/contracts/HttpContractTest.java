@@ -16,9 +16,16 @@ import static com.shop.contracts.ContractSupport.read;
 import static com.shop.contracts.ContractSupport.schema;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Проверяет явно заданные JSON-примеры и согласованность OpenAPI со схемой; HTTP-запросы не выполняет. */
+/**
+ * Сверяем примеры запросов, ответов и событий со схемами. Отдельно проверяем ссылки на схемы в OpenAPI.
+ * Запросы к запущенным сервисам не отправляем.
+ */
 class HttpContractTest {
-    /** Поставщик сообщает о поставке 10 единиц товара по 100 рублей. Проверяем формат сообщения о поставке. */
+    /**
+     * Unit (контракт v1). В примере DeliveryReceived поставщик привёз десять кусков мыла по 100 ₽. Проверяем
+     * по схеме всё сообщение. Если схема потребует цену продажи уже при отправке поставки, правильный пример
+     * перестанет проходить. Цену продажи склад узнает позже.
+     */
     @Test
     void acceptsDeliveryReceivedExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -48,7 +55,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("DeliveryReceived").validate(example));
     }
 
-    /** Склад сообщает об оприходованном товаре с наценкой и продажной ценой. Проверяем формат сообщения для магазина. */
+    /**
+     * Unit (контракт v1). Склад передаёт в GoodsPosted наценку «0.20» и цену «120.00». Проверяем эти строки в
+     * составе примера по схеме. Расчёт 120 ₽ может быть верным, даже если схема по ошибке требует передавать
+     * ставку числом.
+     */
     @Test
     void acceptsGoodsPostedExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -85,7 +96,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("GoodsPosted").validate(example));
     }
 
-    /** Магазин сообщает о принятой заявке на 3 единицы товара с суммой 360 рублей. Проверяем формат сообщения о заявке. */
+    /**
+     * Unit (контракт v1). Покупатель взял три куска мыла на 360 ₽. Передаём схеме пример OrderSubmitted
+     * целиком. Если она разрешает поле totalAmount, но ошибочно запрещает сумму каждой строки lineTotal,
+     * проверка одного итога этого не покажет. Доставку в Kafka проверяем отдельно.
+     */
     @Test
     void acceptsOrderSubmittedExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -117,7 +132,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("OrderSubmitted").validate(example));
     }
 
-    /** Для расчёта наценки передаём тип товара, закупочную цену, валюту и город. Проверяем, что такой запрос соответствует договорённому формату. */
+    /**
+     * Unit (контракт v1). Склад запрашивает наценку для товара за 100 ₽ в Москве. В примере есть категория,
+     * цена, валюта и город. Если схема потребует ещё и номер конкретного магазина, она отклонит допустимый
+     * запрос. Что склад отправляет по сети, проверяем отдельно.
+     */
     @Test
     void acceptsQuoteRequestExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -131,7 +150,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("QuoteRequest").validate(example));
     }
 
-    /** Ответ на запрос наценки содержит ставку 20%, идентификатор и версию тарифного правила. Проверяем формат этого ответа. */
+    /**
+     * Unit (контракт v1). В ответе на запрос наценки сверяем со схемой ставку «0.20», номер правила и версию
+     * 1. В этом ответе поле версии называется tariffVersion, в самом правиле оно называется version. По
+     * величине ставки путаницу в именах полей не заметить.
+     */
     @Test
     void acceptsQuoteResponseExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -144,7 +167,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("QuoteResponse").validate(example));
     }
 
-    /** Для настройки тарифа задаём группу товаров, город, диапазон цен и наценку. Проверяем формат запроса на создание или замену правила. */
+    /**
+     * Unit (контракт v1). Для цен от 0 до 500 ₽ задаём наценку 20%. Проверяем пример запроса по схеме. Если
+     * она требует заранее указать номер правила, создать новое правило по такому описанию нельзя. Номер
+     * присваивает сервис.
+     */
     @Test
     void acceptsTariffRuleRequestExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -160,7 +187,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("TariffRuleRequest").validate(example));
     }
 
-    /** Тарифное правило содержит условия наценки, свой идентификатор и версию. Проверяем формат ответа с одним правилом. */
+    /**
+     * Unit (контракт v1). В примере ответа на запрос одного правила есть UUID и версия 1. Проверяем ответ по
+     * его собственной схеме. Если для ответа по ошибке взяли схему запроса на создание, та отклонит поля с
+     * номером и версией.
+     */
     @Test
     void acceptsTariffRuleExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -178,7 +209,10 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("TariffRule").validate(example));
     }
 
-    /** Список тарифов содержит правило наценки для непродовольственных товаров в Москве. Проверяем формат списка правил. */
+    /**
+     * Unit (контракт v1). В списке тарифов одно правило для Москвы. Проверяем по схеме ответ целиком. Если она
+     * ожидает один объект вместо списка в поле items, проверка отдельного правила эту ошибку пропустит.
+     */
     @Test
     void acceptsTariffRulesExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -200,7 +234,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("TariffRulesResponse").validate(example));
     }
 
-    /** Для поставки, ожидающей расчёта цен, указаны товары, число попыток и время следующей попытки. Проверяем формат ответа WAITING_PRICING. */
+    /**
+     * Unit (контракт v1). Сервис тарифов недоступен. Склад отложил расчёт цены на пять секунд. Если схема
+     * потребует цену продажи уже в статусе WAITING_PRICING, она отклонит пример с причиной сбоя и временем
+     * следующей попытки. Сам повтор здесь не запускаем.
+     */
     @Test
     void acceptsDeliveryWaitingExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -233,7 +271,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("DeliveryResponse").validate(example));
     }
 
-    /** Для оприходованной поставки указаны продажные цены и время завершения. Проверяем формат ответа POSTED. */
+    /**
+     * Unit (контракт v1). Склад провёл поставку. Сверяем пример POSTED со схемой, включая время проведения и
+     * цены продажи. Если для завершённой поставки схема всё ещё требует время следующей попытки, она отклонит
+     * правильный ответ.
+     */
     @Test
     void acceptsDeliveryPostedExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -266,7 +308,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("DeliveryResponse").validate(example));
     }
 
-    /** Для отклонённой поставки указаны причина отказа и исходные данные. Проверяем формат ответа REJECTED. */
+    /**
+     * Unit (контракт v1). Склад отказал в приёмке, потому что поставщик дважды указал один товар. Проверяем по
+     * схеме пример REJECTED. У него нет принятых строк, обе исходные строки видны в rejectedPayload. Общее
+     * требование хотя бы одной принятой строки сделало бы такой ответ недопустимым.
+     */
     @Test
     void acceptsDeliveryRejectedExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -312,7 +358,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("DeliveryResponse").validate(example));
     }
 
-    /** Подтверждение отправки поставки в Kafka содержит идентификаторы и статус PUBLISHED. Проверяем формат подтверждения, а не доставку сообщения. */
+    /**
+     * Unit (контракт v1). Поставщик получил PUBLISHED с номерами события и поставки. Проверяем формат
+     * подтверждения по схеме. Если она потребует номер приёмки, правильный пример не пройдёт. В момент
+     * отправки склад мог ещё не получить товар.
+     */
     @Test
     void acceptsDeliveryPublishedExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -327,7 +377,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("DeliveryPublishResponse").validate(example));
     }
 
-    /** В каталоге магазина товар показан с ценой и доступным остатком. Проверяем формат данных каталога. */
+    /**
+     * Unit (контракт v1). В примере каталога десять кусков мыла по 120 ₽. Проверяем карточку по схеме ответа.
+     * Если схема перепутает цену на витрине unitPrice с закупочной purchasePrice, правильная карточка не
+     * пройдёт проверку.
+     */
     @Test
     void acceptsCatalogExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -350,7 +404,10 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("CatalogResponse").validate(example));
     }
 
-    /** В открытой корзине указаны выбранный товар, количество, цена и общая сумма. Проверяем формат ответа OPEN. */
+    /**
+     * Unit (контракт v1). В открытой корзине три куска мыла по 120 ₽. Сверяем пример OPEN со схемой ответа.
+     * Если схема требует номер заявки ещё до оформления, она отклонит корзину даже при верной сумме 360 ₽.
+     */
     @Test
     void acceptsCartOpenExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -376,7 +433,10 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("CartResponse").validate(example));
     }
 
-    /** Пустая открытая корзина содержит пустой список товаров и нулевую сумму. Проверяем, что такой ответ допустим. */
+    /**
+     * Unit (контракт v1). Покупатель только открыл корзину. Если схема требует хотя бы одну позицию, клиент
+     * сочтёт новую пустую корзину ошибкой. Проверяем, что для OPEN допустимы пустой список и сумма 0.00.
+     */
     @Test
     void acceptsCartEmptyExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -393,7 +453,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("CartResponse").validate(example));
     }
 
-    /** Оформленная корзина содержит принятый состав покупки и идентификатор заявки. Проверяем формат ответа SUBMITTED. */
+    /**
+     * Unit (контракт v1). Покупатель оформил корзину на 360 ₽. Проверяем по схеме пример SUBMITTED с номером
+     * заявки. Если схема разрешает только поля открытой корзины, она отвергнет номер заявки. Сохранность суммы
+     * при переоценке проверяем отдельно.
+     */
     @Test
     void acceptsCartSubmittedExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -420,7 +484,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("CartResponse").validate(example));
     }
 
-    /** Для изменения количества товара в корзине передаём итоговое количество и известную версию корзины. Проверяем формат запроса. */
+    /**
+     * Unit (контракт v1). В новой корзине покупатель указывает три единицы товара. Сверяем со схемой запрос с
+     * количеством 3 и версией 0. Если схема разрешает версии только с единицы, она отклонит первое изменение
+     * корзины.
+     */
     @Test
     void acceptsPutCartItemExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -432,7 +500,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("PutCartItemRequest").validate(example));
     }
 
-    /** Для оформления корзины передаём её известную версию без клиентских цен и суммы. Проверяем формат тела запроса. */
+    /**
+     * Unit (контракт v1). Покупатель оформляет корзину версии 1. Проверяем, что схема принимает тело запроса с
+     * одной версией. Если по ошибке потребовать в нём ключ повтора, правильный запрос не пройдёт. Клиент
+     * передаёт ключ в заголовке.
+     */
     @Test
     void acceptsSubmitRequestExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -443,7 +515,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("SubmitRequest").validate(example));
     }
 
-    /** Принятая заявка ещё ожидает отправки в Kafka: статус PENDING, времени публикации нет. Проверяем формат ответа о заявке. */
+    /**
+     * Unit (контракт v1). Магазин принял заявку, подтверждения отправки в Kafka ещё нет. Сверяем пример
+     * PENDING со схемой. Если она требует publishedAt для любой заявки, то отклонит ответ без даты публикации,
+     * а пример PUBLISHED пройдёт.
+     */
     @Test
     void acceptsSubmissionPendingExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -459,7 +535,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("SubmissionResponse").validate(example));
     }
 
-    /** Для заявки, отправленной в Kafka, указаны статус PUBLISHED и время публикации. Проверяем формат ответа о заявке. */
+    /**
+     * Unit (контракт v1). Магазин принял заявку и через секунду сообщил о её отправке. Сверяем пример
+     * PUBLISHED с датами приёма и публикации. Если схема разрешает только поля ответа PENDING, она отвергнет
+     * publishedAt. Само сообщение ищем в Kafka отдельно.
+     */
     @Test
     void acceptsSubmissionPublishedExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -476,7 +556,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("SubmissionResponse").validate(example));
     }
 
-    /** Ответ об ошибке содержит код, объяснение и сведения о запросе. Проверяем формат сообщения для клиента. */
+    /**
+     * Unit (контракт v1). В продаже ничего не осталось, а покупатель запросил три единицы. Сверяем со схемой
+     * пример ответа 409 INSUFFICIENT_STOCK. Один код 409 не покажет, что схема запрещает поле details со
+     * сведениями о запрошенном и доступном количестве.
+     */
     @Test
     void acceptsErrorExample() throws Exception {
         JsonNode example = JSON.readTree("""
@@ -497,7 +581,11 @@ class HttpContractTest {
         assertEquals(Set.of(), schema("ErrorResponse").validate(example));
     }
 
-    /** При нулевом остатке пример каталога проходит проверку схемы; ноль разрешён в каталоге. */
+    /**
+     * Unit (контракт v1). Товар распродан, но карточка остаётся в каталоге. В примере меняем остаток на ноль.
+     * Схема должна принять карточку. Если для остатка ошибочно задать тот же минимум, что для количества в
+     * поставке, ноль окажется запрещён.
+     */
     @Test
     void allowsZeroStockInCatalog() throws Exception {
         ObjectNode catalog = (ObjectNode) JSON.readTree("""
@@ -521,7 +609,11 @@ class HttpContractTest {
         assertTrue(schema("CatalogResponse").validate(catalog).isEmpty());
     }
 
-    /** После замены остатка на отрицательный схема отклоняет пример каталога. */
+    /**
+     * Unit (контракт v1). В примере каталога меняем остаток на −1. Проверяем, что схема отклоняет
+     * отрицательное количество. Примеры с нулём и положительным остатком пройдут, даже если ограничение снизу
+     * вообще убрали.
+     */
     @Test
     void rejectsNegativeStockInCatalog() throws Exception {
         ObjectNode catalog = (ObjectNode) JSON.readTree("""
@@ -545,7 +637,11 @@ class HttpContractTest {
         assertFalse(schema("CatalogResponse").validate(catalog).isEmpty());
     }
 
-    /** После добавления клиентской суммы схема отклоняет запрос submit с запрещённым полем. */
+    /**
+     * Unit (контракт v1). Клиент добавил к запросу оформления свою сумму 0,01 ₽. Проверяем, что схема
+     * отклоняет поле totalAmount. Если сначала прочитать запрос в объект с одной версией корзины, лишнее поле
+     * можно потерять. Сумму должен определить магазин.
+     */
     @Test
     void rejectsClientSuppliedSubmitTotal() throws Exception {
         ObjectNode request = (ObjectNode) JSON.readTree("""
@@ -557,7 +653,11 @@ class HttpContractTest {
         assertFalse(schema("SubmitRequest").validate(request).isEmpty());
     }
 
-    /** После удаления expectedCartVersion схема отклоняет запрос submit без обязательной версии. */
+    /**
+     * Unit (контракт v1). Клиент оформляет покупку без версии корзины. Удаляем из примера только
+     * expectedCartVersion. Если поле случайно сделали необязательным, схема примет запрос. На примерах с
+     * заполненной версией ошибку не заметим.
+     */
     @Test
     void rejectsSubmitWithoutExpectedVersion() throws Exception {
         ObjectNode request = (ObjectNode) JSON.readTree("""
@@ -569,7 +669,11 @@ class HttpContractTest {
         assertFalse(schema("SubmitRequest").validate(request).isEmpty());
     }
 
-    /** После удаления publishedAt схема отклоняет ответ о заявке в состоянии PUBLISHED. */
+    /**
+     * Unit (контракт v1). В примере опубликованной заявки удаляем publishedAt. Схема должна отклонить ответ
+     * PUBLISHED. Даже самая строгая проверка формата даты не поможет, если схема разрешает вообще её не
+     * указывать.
+     */
     @Test
     void publishedSubmissionRequiresTimestamp() throws Exception {
         ObjectNode submission = (ObjectNode) JSON.readTree("""
@@ -587,7 +691,11 @@ class HttpContractTest {
         assertFalse(schema("SubmissionResponse").validate(submission).isEmpty());
     }
 
-    /** После добавления publishedAt схема отклоняет ответ о заявке в состоянии PENDING. */
+    /**
+     * Unit (контракт v1). В примере PENDING указываем, когда заявку отправили, хотя она ещё ждёт отправки.
+     * Схема должна отклонить такой ответ. Сама дата верна, ошибку заметим только при проверке связи
+     * publishedAt со статусом.
+     */
     @Test
     void pendingSubmissionCannotClaimPublishedTimestamp() throws Exception {
         ObjectNode submission = (ObjectNode) JSON.readTree("""
@@ -604,7 +712,11 @@ class HttpContractTest {
         assertFalse(schema("SubmissionResponse").validate(submission).isEmpty());
     }
 
-    /** После удаления salePrice схема отклоняет ответ о поставке в состоянии POSTED. */
+    /**
+     * Unit (контракт v1). Склад сообщил о проведении поставки без цены продажи. Удаляем salePrice из строки
+     * POSTED и ждём отказ схемы. Проверка формата цены не покажет, что для проведённой поставки поле по ошибке
+     * сделали необязательным.
+     */
     @Test
     void postedDeliveryRequiresCalculatedPrice() throws Exception {
         ObjectNode delivery = (ObjectNode) JSON.readTree("""
@@ -638,7 +750,11 @@ class HttpContractTest {
         assertFalse(schema("DeliveryResponse").validate(delivery).isEmpty());
     }
 
-    /** После удаления submissionId схема отклоняет ответ о закрытой корзине. */
+    /**
+     * Unit (контракт v1). У оформленной корзины должен быть номер заявки. Убираем submissionId из примера
+     * SUBMITTED. Ждём отказ схемы. Если проверять только формат заполненного номера, можно пропустить ответ,
+     * по которому покупатель не найдёт заявку.
+     */
     @Test
     void submittedCartRequiresSubmissionIdentifier() throws Exception {
         ObjectNode cart = (ObjectNode) JSON.readTree("""
@@ -666,7 +782,10 @@ class HttpContractTest {
         assertFalse(schema("CartResponse").validate(cart).isEmpty());
     }
 
-    /** При отрицательном количестве исходных данных ответ REJECTED допустим, но сам payload поставки не проходит схему. */
+    /**
+     * Unit (контракт v1). Поставщик указал количество −1. Сверяем одни и те же данные с двумя схемами.
+     * Принимать такую поставку нельзя, но в ответе REJECTED нужно показать исходную ошибку поставщика.
+     */
     @Test
     void rejectedDeliveryCanExposeInvalidOriginalQuantity() throws Exception {
         ObjectNode delivery = (ObjectNode) JSON.readTree("""
@@ -714,7 +833,11 @@ class HttpContractTest {
         assertFalse(schema("DeliveryPayload").validate(delivery.path("rejectedPayload")).isEmpty());
     }
 
-    /** После удаления rejectedPayload схема отклоняет ответ REJECTED без исходных данных для диагностики. */
+    /**
+     * Unit (контракт v1). Из ответа REJECTED убираем исходные данные поставки. Схема должна потребовать
+     * rejectedPayload. Сообщение об ошибке осталось, поэтому проверка одной причины отказа пропустит потерю
+     * данных поставщика.
+     */
     @Test
     void rejectedDeliveryRequiresOriginalPayload() throws Exception {
         ObjectNode delivery = (ObjectNode) JSON.readTree("""
@@ -761,7 +884,10 @@ class HttpContractTest {
         assertFalse(schema("DeliveryResponse").validate(delivery).isEmpty());
     }
 
-    /** После удаления всех позиций схема отклоняет ответ о поставке в состоянии WAITING_PRICING. */
+    /**
+     * Unit (контракт v1). В примере WAITING_PRICING оставляем пустой список товаров. Схема должна его
+     * отклонить. Проверка каждой строки в отдельности пройдёт, ведь ни одной строки нет.
+     */
     @Test
     void waitingDeliveryCannotHaveEmptyItems() throws Exception {
         ObjectNode delivery = (ObjectNode) JSON.readTree("""
@@ -796,8 +922,9 @@ class HttpContractTest {
     }
 
     /**
-     * Сверяет полный набор типов с JSON Schema и проверяет, что параметр расчёта наценки в OpenAPI
-     * ссылается на тот же перечень, что и строки поставки.
+     * Unit (контракт v1). Склад запрашивает тариф по категории товара из поставки. Сверяем перечни категорий в
+     * модели и схеме и проверяем ссылку в OpenAPI. Так обнаружим категорию, допустимую в поставке, но
+     * неизвестную при запросе ставки.
      */
     @Test
     void quoteAndDeliveryShareProductTypes() throws Exception {
@@ -813,7 +940,10 @@ class HttpContractTest {
         assertEquals("./schemas/shop-v1.schema.json#/$defs/ProductType", type.at("/schema/$ref").asText());
     }
 
-    /** Для сохранённого OpenAPI проверяет версию и существование каждого определения по внешней ссылке. */
+    /**
+     * Unit (контракт v1). В OpenAPI поля запросов и ответов ссылаются на отдельный файл схем. Проверяем версию
+     * документа и каждую ссылку. Если определение переименовали только в одном файле, увидим расхождение.
+     */
     @Test
     void openApiReferencesResolveToCanonicalDefinitions() throws Exception {
         JsonNode api = read("openapi.json");
@@ -828,7 +958,10 @@ class HttpContractTest {
         }
     }
 
-    /** Разбирает сохранённый OpenAPI с разрешением внешних ссылок; ожидает документ без диагностических сообщений. */
+    /**
+     * Unit (контракт v1). Читаем OpenAPI вместе с файлами схем. Если парсер не сможет собрать из них единое
+     * описание API, он сообщит об ошибке ещё до запуска сервисов.
+     */
     @Test
     void openApiDocumentParsesWithoutDiagnostics() {
         ParseOptions options = new ParseOptions();
@@ -842,7 +975,11 @@ class HttpContractTest {
                 () -> String.valueOf(result.getMessages()));
     }
 
-    /** В сохранённом OpenAPI проверяет обязательный заголовок Idempotency-Key и успешный ответ 202 вместо 200 для submit. */
+    /**
+     * Unit (контракт v1). Клиенту нужно знать, как повторить оформление и какой ответ означает принятие заявки.
+     * В OpenAPI проверяем обязательный заголовок Idempotency-Key и код 202 вместо 200. Ответ самого магазина
+     * проверяет тест API.
+     */
     @Test
     void submitDocumentsRequiredKeyAndAcceptedResponse() throws Exception {
         JsonNode operation = read("openapi.json").path("paths")

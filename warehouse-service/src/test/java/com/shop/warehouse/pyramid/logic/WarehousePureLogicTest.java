@@ -11,35 +11,37 @@ import java.util.Objects;
 import static org.assertj.core.api.Assertions.*;
 
 /**
- * Проверяет допустимые символы и длину идентификатора поставки прямым вызовом кода. HTTP, Spring, БД и
- * Kafka не запускаются.
+ * Проверяем допустимые символы и длину номера поставки. Вызываем функцию напрямую, без HTTP, Spring, базы и
+ * Kafka.
  */
-@Tag("logic")
+@Tag("unit")
 class WarehousePureLogicTest {
     private final DeliveryCodec codec = new DeliveryCodec(new ObjectMapper());
 
     /**
-     * WH-LOGIC-001. Передаёт допустимый идентификатор {@code D-1} через {@code ReflectionUtils}. Ожидает
-     * исходную строку без изменений.
+     * WH-LOGIC-001. Unit / Pure Functions. Передаём функции допустимый номер D-1. Ждём ту же строку без
+     * изменений. Так заметим, если проверка номера отбросит дефис. При поиске в базе такой номер легко принять
+     * за номер несуществующей поставки.
      */
-    @Test @DisplayName("WH-LOGIC-001: допустимый идентификатор сохраняется")
+    @Test @DisplayName("WH-LOGIC-001: Номер поставки D-1 принимается без изменений")
     void acceptsIdentifier() { assertThat(identifier("D-1")).isEqualTo("D-1"); }
 
     /**
-     * WH-LOGIC-002. Передаёт идентификатор {@code D 1} с пробелом. Проверяет {@code VALIDATION_ERROR}:
-     * неверный ввод не исправляется и не принимается.
+     * WH-LOGIC-002. Unit / Pure Functions. В номере D 1 стоит пробел. Передаём строку в функцию и ждём
+     * VALIDATION_ERROR. Если убрать пробел автоматически, можно открыть другую поставку.
      */
-    @Test @DisplayName("WH-LOGIC-002: пробел в идентификаторе отклоняется")
+    @Test @DisplayName("WH-LOGIC-002: Пробел в номере поставки недопустим")
     void rejectsWhitespace() {
         assertThatThrownBy(() -> identifier("D 1")).isInstanceOfSatisfying(DeliveryException.class,
                 error -> assertThat(error.code()).isEqualTo("VALIDATION_ERROR"));
     }
 
     /**
-     * WH-LOGIC-003. Проверяет границу длины идентификатора: 64 допустимых символа принимаются, 65 вызывают
-     * ошибку. Внешние системы не используются.
+     * WH-LOGIC-003. Unit / Pure Functions. Передаём функции номера поставок длиной 64 и 65 символов. Первый
+     * она должна принять, второй отклонить. Если проверять только результат записи в базу, можно не заметить,
+     * что слишком длинный номер пропустила функция и отклонил уже сам PostgreSQL.
      */
-    @Test @DisplayName("WH-LOGIC-003: граница длины 64 символа")
+    @Test @DisplayName("WH-LOGIC-003: В номере поставки допустимо 64 символа, 65 уже нет")
     void checksLengthBoundary() {
         assertThat(identifier("D".repeat(64))).hasSize(64);
         assertThatThrownBy(() -> identifier("D".repeat(65))).isInstanceOf(DeliveryException.class);

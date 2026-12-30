@@ -17,6 +17,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.testcontainers.containers.PostgreSQLContainer;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import javax.sql.DataSource;
 import java.time.*;
@@ -31,13 +32,23 @@ import java.time.*;
 @Import({DeliveryController.class, DeliveryErrorHandler.class, DeliveryCodec.class, DeliveryRepository.class, SupplierDeliveryService.class, DeliveryPublisher.class})
 class WarehouseApiDatabaseConfig {
     /**
+     * Даёт проверкам API и обработки поставок одну базу на контекст Spring. Контейнер запускается
+     * до миграций и останавливается при закрытии контекста.
+     * @return изолированный экземпляр PostgreSQL без данных пользовательского стенда
+     */
+    @Bean(initMethod = "start", destroyMethod = "stop")
+    PostgreSQLContainer<?> postgres() {
+        return new PostgreSQLContainer<>("postgres:16-alpine");
+    }
+
+    /**
      * Подключает отдельный PostgreSQL в контейнере Testcontainers и применяет миграции сервиса. Базы Docker
      * Compose и пользовательские данные не используются.
      *
+     * @param postgres запущенный контейнер текущего контекста
      * @return подключение к подготовленной тестовой БД с применёнными миграциями
      */
-    @Bean DataSource dataSource() {
-        var postgres = WarehouseApiDatabaseTest.POSTGRES;
+    @Bean DataSource dataSource(PostgreSQLContainer<?> postgres) {
         var source = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
         Flyway.configure().dataSource(source).locations("classpath:db/migration").load().migrate();
         return source;
