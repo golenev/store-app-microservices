@@ -1,7 +1,6 @@
 package org.golenev.utils.kafka.consumer
 
 import io.qameta.allure.Allure
-import io.qameta.allure.Step
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.WakeupException
@@ -32,7 +31,6 @@ class ConsumerKafkaService<T : Any>(
     private var threadRef: Thread? = null
 
     /** Запускает один поток и до 15 секунд ждёт готовность партиций и позиции чтения; при ошибке освобождает ресурсы. */
-    @Step("Запускаем наблюдение топика и ждём готовность чтения")
     fun start() {
         check(started.compareAndSet(false, true)) { "Consumer уже запускался" }
         running.set(true)
@@ -89,7 +87,6 @@ class ConsumerKafkaService<T : Any>(
     }
 
     /** Возвращает прочитанные записи нужной заявки, сохраняя JSON и координаты в Allure; пустой список означает истёкший тайм-аут. */
-    @Step("Читаем сообщения топика по ключу заявки {key}")
     fun waitForKeyList(key: String, timeoutMs: Long = 40000, min: Int = 1, max: Int = Int.MAX_VALUE): List<ConsumedMessage<T>> {
         check(started.get()) { "Consumer ещё не запущен" }
         val records = waiter.waitMany(key, timeoutMs, min, max, ::checkFailure)

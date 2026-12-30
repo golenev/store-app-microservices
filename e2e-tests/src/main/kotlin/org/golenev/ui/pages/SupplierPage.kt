@@ -5,7 +5,6 @@ import com.codeborne.selenide.Selenide
 import com.codeborne.selenide.Selenide.`$`
 import com.codeborne.selenide.SelenideWait
 import com.codeborne.selenide.WebDriverRunner
-import io.qameta.allure.Step
 import org.golenev.commondto.ProductType
 import org.golenev.ui.allure.name
 import java.time.Duration
@@ -25,7 +24,6 @@ class SupplierPage {
     private val result = `$`("#delivery-result").name("Результат приёмки поставки")
 
     /** Открывает форму и ждёт, пока поставщик сможет отправить текущую поставку или начать новую. */
-    @Step("Открываем форму поставщика")
     fun open() {
         Selenide.open("/send-to-kafka.html")
         form.shouldBe(visible)
@@ -35,21 +33,18 @@ class SupplierPage {
     }
 
     /** Нажимает «Новая поставка» и ждёт, пока можно будет отправить следующую поставку. */
-    @Step("Начинаем новую поставку")
     fun newDelivery() {
         fresh.shouldBe(visible, enabled).click()
         submit.shouldBe(enabled)
     }
 
     /** Заполняет форму для товара NON_FOOD с кодом [productId], количеством [count] и ценой [purchasePrice]. */
-    @Step("Указываем товар {productId}, количество {count} шт. и закупочную цену {purchasePrice} ₽")
     fun fill(productId: String, count: Int, purchasePrice: String, shortName: String, details: String) {
         product.shouldBe(enabled).setValue(productId).shouldHave(value(productId))
         fillDetails(ProductType.NON_FOOD, count, purchasePrice, shortName, details)
     }
 
     /** Выбирает тип по коду API и заполняет данные позиции, сохраняя введённый или сгенерированный UUID. */
-    @Step("Выбираем тип {productType}, вводим название, описание, количество и закупочную цену")
     private fun fillDetails(productType: ProductType, count: Int, purchasePrice: String, shortName: String, details: String) {
         type.shouldBe(enabled).selectOptionByValue(productType.name)
         type.shouldHave(value(productType.name))
@@ -60,15 +55,15 @@ class SupplierPage {
     }
 
     /** Отправляет заполненную форму. Результат расчёта цены проверяем отдельным шагом. */
-    @Step("Отправляем поставку")
     fun send() {
         submit.shouldBe(visible, enabled).click()
     }
 
     /** Ждёт, пока склад рассчитает цену и вернёт статус POSTED. Появление товара в магазине проверяем в каталоге. */
-    @Step("Проверяем, что склад рассчитал цену и присвоил поставке статус POSTED")
-    fun checkPosted() {
+    fun awaitPosted() {
         result.shouldHave(text("POSTED — цена рассчитана"), Duration.ofSeconds(40))
-        generate.shouldBe(disabled)
     }
+
+    /** Возвращает доступность кнопки генерации кода в текущей форме поставщика. */
+    fun canGenerateProductId(): Boolean = generate.shouldBe(visible).isEnabled
 }

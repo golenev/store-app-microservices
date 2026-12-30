@@ -1,3 +1,5 @@
+import io.qameta.allure.gradle.report.tasks.AllureReport
+
 plugins {
     kotlin("jvm") version "1.9.24"
     id("io.qameta.allure") version "2.12.0"
@@ -13,6 +15,7 @@ dependencies {
     implementation("io.qameta.allure:allure-java-commons:2.29.1")
     implementation("org.jetbrains.exposed:exposed-core:0.49.0")
     implementation("org.jetbrains.exposed:exposed-jdbc:0.49.0")
+    implementation("io.rest-assured:rest-assured:5.4.0")
     implementation("com.codeborne:selenide:7.12.1")
     implementation("com.codeborne:selenide-proxy:7.12.1")
     implementation("io.qameta.allure:allure-selenide:2.29.1")
@@ -24,18 +27,30 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 kotlin { jvmToolchain(21) }
+val customAllureResults = providers.environmentVariable("E2E_ALLURE_RESULTS").orNull
 tasks.test {
     useJUnitPlatform()
     maxParallelForks = 1
     outputs.upToDateWhen { false }
     testLogging { events("passed", "skipped", "failed"); showStandardStreams = false }
-    systemProperty("allure.results.directory", System.getenv("E2E_ALLURE_RESULTS") ?: layout.buildDirectory.dir("allure-results").get().asFile.absolutePath)
+    if (customAllureResults != null) {
+        systemProperty("allure.results.directory", file(customAllureResults).absolutePath)
+    }
 }
 allure {
-    report { version.set("2.29.0") }
+    version.set("2.29.0")
     adapter {
         autoconfigure.set(true)
         aspectjWeaver.set(true)
         frameworks { junit5 { adapterVersion.set("2.29.1") } }
+    }
+}
+tasks.named<AllureReport>("allureReport") {
+    singleFile.set(true)
+    reportDir.set(layout.buildDirectory.dir("reports/allure-single"))
+    clean.set(true)
+    environment("ALLURE_NO_ANALYTICS", "true")
+    if (customAllureResults != null) {
+        resultsDirs.set(configurations.detachedConfiguration(dependencies.create(files(customAllureResults))))
     }
 }
