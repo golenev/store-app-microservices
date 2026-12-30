@@ -13,8 +13,6 @@ dependencies {
     implementation("io.qameta.allure:allure-java-commons:2.29.1")
     implementation("org.jetbrains.exposed:exposed-core:0.49.0")
     implementation("org.jetbrains.exposed:exposed-jdbc:0.49.0")
-    implementation("io.rest-assured:rest-assured:5.4.0")
-    implementation("io.qameta.allure:allure-rest-assured:2.29.1")
     implementation("com.codeborne:selenide:7.12.1")
     implementation("com.codeborne:selenide-proxy:7.12.1")
     implementation("io.qameta.allure:allure-selenide:2.29.1")
@@ -32,7 +30,6 @@ tasks.test {
     outputs.upToDateWhen { false }
     testLogging { events("passed", "skipped", "failed"); showStandardStreams = false }
     systemProperty("allure.results.directory", System.getenv("E2E_ALLURE_RESULTS") ?: layout.buildDirectory.dir("allure-results").get().asFile.absolutePath)
-    systemProperty("e2e.revision", System.getenv("E2E_REVISION") ?: "local")
 }
 allure {
     report { version.set("2.29.0") }

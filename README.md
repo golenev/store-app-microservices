@@ -10,7 +10,7 @@
 - **TARIFFS** выбирает наценку по актуальным правилам PostgreSQL. При приёмке WAREHOUSE отправляет отдельный `GET /tariffs/quote` для каждой строки поставки.
 - **STORE** хранит остатки, обслуживает независимые корзины и публикует оформленные заявки в Kafka.
 
-У каждого сервиса своя база PostgreSQL. STORE использует Spring Data JPA, WAREHOUSE и TARIFFS — JDBC. Интерфейс — HTML и JavaScript; автотесты — Java и Kotlin с Rest Assured, Selenide и Allure.
+У каждого сервиса своя база PostgreSQL. STORE использует Spring Data JPA, WAREHOUSE и TARIFFS используют JDBC. Интерфейс написан на HTML и JavaScript. Сквозные тесты на Kotlin работают с браузером через Selenide, читают PostgreSQL через Exposed и проверяют события Kafka.
 
 ## Основные возможности
 
@@ -56,7 +56,7 @@ mvn clean verify
 python scripts/check-backend-layers.py
 ```
 
-Kotlin API и браузерные тесты запускаются на работающем приложении; для браузера нужен Chrome:
+В `e2e-tests` [пять сценариев](docs/testing-pyramid.md#структура-автотестов-на-kotlin). Они проверяют покупку одного и нескольких товаров, пополнение, полный выкуп остатка и повтор оформления. Нужны JDK 21, Chrome и запущенный стенд с исходными тарифами. Тесты создают поставки, корзины и заявки, которые сохраняются после запуска.
 
 ```powershell
 .\e2e-tests\gradlew.bat -p e2e-tests test
