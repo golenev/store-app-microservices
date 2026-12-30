@@ -1,11 +1,14 @@
 package org.golenev.ui.config
 
+import com.codeborne.selenide.WebDriverRunner.getSelenideProxy
 import com.codeborne.selenide.proxy.SelenideProxyServer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import java.util.*
+import org.golenev.utils.JsonUtils
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Собирает значения Idempotency-Key всех POST-запросов к указанному пути во время действия.
@@ -58,7 +61,7 @@ fun interceptRequestBody(
     val deferredBody = CompletableDeferred<String>()
     val filterName = UUID.randomUUID().toString()
     proxyServer.addRequestFilter(filterName) { _, httpMessageContents, httpMessageInfo ->
-        val isEndpointMatch = httpMessageInfo.url.contains(endpoint)
+        val isEndpointMatch = httpMessageInfo.url.endsWith(endpoint)
         val isPostMethod = httpMessageInfo.originalRequest.method().name().equals("post", ignoreCase = true)
         if (isEndpointMatch && isPostMethod && deferredBody.isActive) {
             deferredBody.complete(httpMessageContents.textContents)
@@ -75,6 +78,7 @@ fun interceptRequestBody(
 
 /**
  * Наблюдает первый ответ по [endpoint] во время [run] и возвращает его тело.
+ * Сопоставляет полный путь POST, чтобы не принять чтение корзины за её создание.
  * Лимит 15 секунд относится только к ожиданию тела после действия, а не к его UI-проверкам.
  * Временный фильтр снимается в finally при любом исходе, включая ошибку действия и тайм-аут.
  */
@@ -86,8 +90,8 @@ fun interceptResponseBody(
     val deferredBody = CompletableDeferred<String>()
     val filterName = UUID.randomUUID().toString()
     proxyServer.addResponseFilter(filterName) { _, httpMessageContents, httpMessageInfo ->
-        val isEndpointMatch = httpMessageInfo.url.contains(endpoint)
-        if (isEndpointMatch && deferredBody.isActive) {
+        val isEndpointMatch = httpMessageInfo.url.endsWith(endpoint)
+        if (isEndpointMatch && httpMessageInfo.originalRequest.method().name() == "POST" && deferredBody.isActive) {
             deferredBody.complete(httpMessageContents.textContents)
         }
     }
@@ -99,19 +103,41 @@ fun interceptResponseBody(
     }
 }
 
-/** Подменяет тело ответов по endpoint во время действия; временный фильтр снимается также при исключении. */
-fun replaceResponseBody(
+/**
+ * Возвращает номер корзины магазина [storeId] из текущей вкладки для сверки с заявкой.
+ * Действие [create] должно создать новую корзину через браузер. Номер берём из ответа на POST.
+ * Если страница просто восстановит прежнюю корзину, ожидание завершится по тайм-ауту.
+ */
+fun captureNewCartId(storeId: String, create: () -> Unit): String {
+    val body = interceptResponseBody(getSelenideProxy(), "/stores/$storeId/carts", create)
+    val id = JsonUtils.objectMapper.readTree(body).required("cartId")
+    require(id.isTextual && id.textValue().isNotBlank()) { "Магазин $storeId не вернул номер новой корзины" }
+    return id.textValue()
+}
+
+/**
+ * Подменяет тело ответов по endpoint во время действия; временный фильтр снимается также при исключении.
+ * Возвращает результат [run] и исходное тело первого ответа на POST до подмены на [responseBody].
+ * Действие должно дождаться реакции браузера на подмену. Если ответа не было, вызов завершится ошибкой.
+ */
+fun <T> replaceResponseBody(
     proxyServer: SelenideProxyServer,
     endpoint: String,
     responseBody: String,
-    run: () -> Unit,
-) {
+    run: () -> T,
+): Pair<T, String> {
+    val original = AtomicReference<String>()
     val filterName = UUID.randomUUID().toString()
-    proxyServer.addResponseFilter(filterName) { _, httpMessageContents, httpMessageInfo ->
-        val isEndpointMatch = httpMessageInfo.url.contains(endpoint)
-        if (isEndpointMatch) {
-            httpMessageContents.textContents = responseBody
+    proxyServer.addResponseFilter(filterName) { _, contents, info ->
+        if (info.url.endsWith(endpoint) && info.originalRequest.method().name() == "POST") {
+            original.compareAndSet(null, contents.textContents)
+            contents.textContents = responseBody
         }
     }
-    try { run() } finally { proxyServer.removeResponseFilter(filterName) }
+    return try {
+        val result = run()
+        result to checkNotNull(original.get()) { "Браузер не получил ответ на POST $endpoint" }
+    } finally {
+        proxyServer.removeResponseFilter(filterName)
+    }
 }

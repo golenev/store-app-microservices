@@ -78,8 +78,16 @@ STORE очищает данные сценариев в контейнере м�
 
 - [UiOrderKafkaE2ETest](../e2e-tests/src/test/kotlin/org/golenev/tests/e2e_tests/UiOrderKafkaE2ETest.kt) проверяет 161 и 162. Читатель Kafka стартует до первой поставки и находит `OrderSubmitted` по `submissionId`.
 - [HtmlE2ETest](../e2e-tests/src/test/kotlin/org/golenev/tests/e2e_tests/HtmlE2ETest.kt) проверяет 150, 165 и 151. Чтобы покупатель не увидел подтверждения в сценарии 151, прокси подменяет ответ магазина. Так мы проверяем, сохранил ли браузер ключ запроса после перезагрузки. Функция `prepareCartTemplate` оформляет поставку пяти кабелей и добавляет нужное количество в корзину.
-- [DriverConfig](../e2e-tests/src/main/kotlin/org/golenev/ui/config/DriverConfig.kt) настраивает Selenide и прокси. Действия на страницах находятся в `ui/pages`, обработчик Allure и расширения `name` в `ui/allure`.
+- [BrowserTest](../e2e-tests/src/test/kotlin/org/golenev/tests/BrowserTest.kt) перед каждым сценарием вызывает [DriverConfig](../e2e-tests/src/main/kotlin/org/golenev/ui/config/DriverConfig.kt), после него закрывает браузер и освобождает обработчик Allure. Читатель Kafka нужен только для 161 и 162.
+- [CatalogPage](../e2e-tests/src/main/kotlin/org/golenev/ui/pages/CatalogPage.kt) открывает и обновляет каталог. [ProductCard](../e2e-tests/src/main/kotlin/org/golenev/ui/components/ProductCard.kt) выбирает количество и добавляет товар. [Cart](../e2e-tests/src/main/kotlin/org/golenev/ui/components/Cart.kt) находит [CartItem](../e2e-tests/src/main/kotlin/org/golenev/ui/components/CartItem.kt) по номеру позиции `stockItemId`. В 162 проверяем, что два кабеля за 240 ₽ и адаптер за 625 ₽ показаны каждый в своей строке. Одной верной суммы 865 ₽ для этого недостаточно.
+- [Прокси](../e2e-tests/src/main/kotlin/org/golenev/ui/config/ProxyConfig.kt) читает `cartId` из ответа на создание корзины браузером. В 151 он сохраняет исходный ответ на оформление до подмены. Номер из ответа сверяем с записью о списании и с номером на странице после перезагрузки.
 - [DbFactory](../e2e-tests/src/main/kotlin/org/golenev/db/DbFactory.kt) подключается к STORE. `InventoryDao` ищет остаток по магазину и UUID товара, `StockExpensesDao` читает списания по идентификатору позиции. В БД тесты только читают данные. Для каждой поставки приложение формирует новый `deliveryId`. Поставки, корзины и заявки сохраняются после прогона.
+
+### Обёртки REST Assured
+
+Пять E2E не отправляют запросы напрямую. Для отдельных проверок HTTP в модуле есть [BaseSpecification](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/BaseSpecification.kt), [RequestExecutor](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/RequestExecutor.kt) и [ResponseValidator](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/ResponseValidator.kt). На каждый вызов создаётся новая спецификация с настройками JSON и времени ожидания.
+
+У [StoreServiceDao](../e2e-tests/src/main/kotlin/org/golenev/restapi/endpoints/StoreServiceDao.kt) метод `submissionResponse` возвращает исходный ответ для проверки статуса и заголовков. Метод `submission` сначала проверяет HTTP 200 и затем читает `Submission`. При ответе 503 сразу виден неожиданный статус. Отдельных тестов этих методов в наборе нет.
 
 ## Запуск
 
@@ -115,3 +123,11 @@ docker compose up -d --build --wait
 ```
 
 В Linux после запуска стенда выполните `bash e2e-tests/gradlew -p e2e-tests test`. По умолчанию тесты используют STORE на `http://localhost:6789`, PostgreSQL на `localhost:34567` и Kafka на `localhost:9092`. Для настройки одного стенда используются `E2E_STORE_URL`, `E2E_POSTGRES_PORT` и `E2E_KAFKA`.
+
+### Отчёт Allure одним файлом
+
+Из корня проекта после прогона выполните `.\e2e-tests\gradlew.bat -p e2e-tests allureReport` в PowerShell или `bash e2e-tests/gradlew -p e2e-tests allureReport` в Linux. При первой сборке Gradle скачает генератор. Сервисы магазина и повторный запуск тестов для сборки не нужны.
+
+Откройте `e2e-tests/build/reports/allure-single/index.html` или передайте этот файл целиком. В отчёте шаги сценария содержат действия покупателя и поставщика, а технические подробности Selenide и сообщения Kafka доступны во вложениях. В ручном запуске Shop Runtime CI артефакт `kotlin-e2e-allure` содержит HTML, а `kotlin-e2e-reports-and-diagnostics` содержит исходные результаты и диагностику.
+
+По умолчанию в отчёт попадут все результаты из `e2e-tests/build/allure-results`. Чтобы разделить прогоны, задайте `E2E_ALLURE_RESULTS` с абсолютным путём к новой папке перед запуском тестов и сохраните то же значение при сборке отчёта. При повторной сборке HTML заменяется. Сохраните нужный файл отдельно.

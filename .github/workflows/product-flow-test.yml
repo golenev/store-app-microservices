@@ -50,6 +50,15 @@ jobs:
       - name: Run five Selenide E2E scenarios
         working-directory: e2e-tests
         run: bash gradlew --no-daemon test
+      - name: Build a standalone Allure report
+        if: always() && hashFiles('e2e-tests/build/allure-results/*-result.json') != ''
+        working-directory: e2e-tests
+        run: bash gradlew --no-daemon allureReport
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('e2e-tests/build/reports/allure-single/index.html') != ''
+        with:
+          name: kotlin-e2e-allure
+          path: e2e-tests/build/reports/allure-single/index.html
       - name: Save E2E diagnostics and stop containers
         if: always()
         run: |

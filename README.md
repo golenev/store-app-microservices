@@ -70,6 +70,8 @@ python scripts/check-backend-layers.py
 
 На Linux выполните `bash e2e-tests/gradlew -p e2e-tests test`.
 
+После прогона соберите [отчёт Allure одним файлом](docs/testing-pyramid.md#отчёт-allure-одним-файлом) командой `.\e2e-tests\gradlew.bat -p e2e-tests allureReport`. Откройте `e2e-tests/build/reports/allure-single/index.html` в браузере. В GitHub Actions этот файл лежит в артефакте `kotlin-e2e-allure`. Сборка отчёта сама тесты не запускает.
+
 [Уровни тестирования и команды запуска](docs/testing-pyramid.md) · [Структура автотестов на Kotlin](docs/testing-pyramid.md#структура-автотестов-на-kotlin)
 
 ## Документация
