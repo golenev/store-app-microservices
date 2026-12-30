@@ -2,7 +2,7 @@
 
 [Бизнес-правила и пример расчёта](../../docs/business-rules.md) · [Сценарии](../../CASES.md#сценарии) · [Запуск](../../README.md#быстрый-запуск)
 
-Версия сообщений Kafka остаётся `schemaVersion=1`. Flyway V5 обозначает версию схемы базы данных. Текущий контракт требует UUID товара и одно из четырёх имён `ProductType`. Старые события с `FOOD` или произвольным кодом товара этому контракту не соответствуют.
+Версия сообщений Kafka остаётся `schemaVersion=1`. Версии миграций БД независимы от неё. В STORE последняя миграция V6, в WAREHOUSE и TARIFFS V5. Текущий контракт требует UUID товара и одно из четырёх имён `ProductType`. Старые события с `FOOD` или произвольным кодом товара этому контракту не соответствуют.
 
 ## Файлы и проверка
 
@@ -90,6 +90,34 @@ WAREHOUSE и STORE независимо проверяют `eventId` и пару
 
 При повторе одного eventId его eventType и storeId не должны меняться. Дедупликация, fingerprint и приход фиксируются одной транзакцией. Одна физическая запись в Kafka не обещается; внешний обработчик OrderSubmitted должен распознавать submissionId/eventId.
 
+## Вход администратора
+
+В [локальном окружении](../../README.md#быстрый-запуск) STORE создаёт запись `admin` с хешем BCrypt один раз. Вход доступен только активной учётной записи. У пользователей магазина единственная роль `ADMIN`.
+
+| Запрос к STORE | Результат |
+| --- | --- |
+| `GET /auth/csrf` | HTTP 200, поле `token` и cookie `XSRF-TOKEN`. Для изменения данных через браузер передать значение поля в `X-XSRF-TOKEN` вместе с cookie |
+| `POST /auth/login` | JSON с полями `username`, `password` и защита CSRF. Успех даёт 204 и cookie `SHOP_ACCESS` с HttpOnly и SameSite=Strict |
+| `POST /auth/logout` | При верном CSRF ответ 204 удаляет cookie входа |
+| `POST /auth/token` | Те же имя и пароль в JSON. Успех даёт 200 и поля `accessToken`, `tokenType`, `expiresIn`. Cookie входа не создаётся |
+
+Пример для PowerShell в терминале с [переменными стенда](../../README.md#быстрый-запуск). Токен остаётся в переменной, выводится только ответ каталога.
+
+```powershell
+$credentials = @{username='admin'; password=$env:SHOP_ADMIN_PASSWORD} | ConvertTo-Json
+$login = Invoke-RestMethod -Method Post -Uri http://localhost:6789/auth/token -ContentType 'application/json; charset=utf-8' -Body $credentials
+$headers = @{Authorization="Bearer $($login.accessToken)"}
+Invoke-RestMethod -Uri http://localhost:6789/stores/S-1/catalog -Headers $headers
+```
+
+Для REST передавайте `Authorization: Bearer <accessToken>` при обращении к любому из трёх сервисов. Переданный заголовок имеет приоритет над cookie. Токен администратора действует 900 секунд. Выход из браузера очищает cookie. Копия JWT остаётся действительной до истечения срока, в том числе после блокировки нового входа. Автоматического продления нет.
+
+Страницы каталога и поставки работают на адресе STORE. Запросы формы идут через `POST /warehouse/technical/deliveries` и `GET /warehouse/stores/{storeId}/deliveries/{deliveryId}`. STORE передаёт JWT как Bearer на фиксированный `WAREHOUSE_BASE_URL`. Пути, тело и статусы исходного API склада описаны ниже. Публичный адрес `warehouseBaseUrl` сохранён в настройках для прямых обращений. JWT не записывается в Kafka или хранилище вкладки.
+
+После 401 войдите повторно в той же вкладке. При 401 и 403 браузер сохраняет исходные данные повтора поставки и оформления. Служебный токен WAREHOUSE действует 60 секунд и разрешает только `GET /tariffs/quote`. Проверки готовности `/actuator/health` и вложенные пути открыты без входа.
+
+**Границы учебного стенда.** Сервисы доверяют друг другу и используют общий ключ HS256 длиной минимум 32 случайных байта после декодирования Base64. Владелец ключа может выпускать JWT. Доступ к переменным процессов и Docker должен быть ограничен. HTTP предназначен для локального стенда. Для HTTPS включите `SHOP_SECURE_COOKIE=true`. Эта настройка не включает TLS. PostgreSQL, Kafka и Kafdrop не защищаются входом на сайт.
+
 ## HTTP и состояния
 
 [OpenAPI](openapi.json) описывает бизнес-методы трёх отдельных сервисов. Локальные порты по умолчанию у STORE 6789, TARIFFS 6790 и WAREHOUSE 6791. Вспомогательный `GET /ui/config` в STORE возвращает `warehouseBaseUrl` и список `stores` для обеих страниц. Его реализация находится в [UiSettingsController](../../store-service/src/main/java/com/shop/store/controller/UiSettingsController.java).
@@ -115,7 +143,7 @@ WAREHOUSE и STORE независимо проверяют `eventId` и пару
 ### Каталог и корзина
 
 - GET /stores/{storeId}/catalog возвращает одну позицию продукта, включая quantity=0. stockItemId стабилен при пополнении.
-- POST /stores/{storeId}/carts без body создаёт OPEN с version=0. CartId обеспечивает независимость покупателей; имя/ID потока выполнения не используется как владелец корзины. Без авторизации знание cartId даёт доступ к учебной корзине.
+- POST /stores/{storeId}/carts без body создаёт OPEN с version=0. Корзины разделены по магазину и cartId. Вошедший администратор имеет доступ к корзинам обоих магазинов. Привязки корзины к одной учётной записи нет.
 - GET корзины показывает состав, version, состояние и сумму. OPEN рассчитывается по текущим ценам STORE, SUBMITTED показывает принятый snapshot.
 - PUT .../items/{stockItemId} задаёт итоговое quantity, а не добавляет к нему; body включает expectedCartVersion. DELETE принимает expectedCartVersion в query. Каждый успешный изменяющий запрос увеличивает version на 1, даже PUT прежнего quantity.
 - При отсутствии удаляемой строки DELETE возвращает 404 без изменения version. Устаревшая версия — 409 CART_VERSION_CONFLICT. Закрытая корзина не редактируется.
@@ -142,6 +170,8 @@ ErrorResponse: timestamp, status, code, message, path; details необязат�
 | HTTP | Коды/поведение |
 | --- | --- |
 | 400 | VALIDATION_ERROR: формат, значения, пустая корзина |
+| 401 | UNAUTHORIZED при отсутствии входа, неверном пароле или недействительном JWT |
+| 403 | ACCESS_DENIED при недостаточных правах или неверном CSRF |
 | 404 | NOT_FOUND в scope магазина; TARIFF_NOT_FOUND для quote |
 | 409 | INSUFFICIENT_STOCK, CART_VERSION_CONFLICT, CART_ALREADY_SUBMITTED, IDEMPOTENCY_KEY_REUSED, TARIFF_AMBIGUOUS, DELIVERY_CONTENT_CONFLICT, DELIVERY_NOT_WAITING_PRICING |
 | 503 | DEPENDENCY_UNAVAILABLE; для изменяющих запросов учитывать неопределённый исход |

@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
-    "title": "Учебный магазин — целевые HTTP-контракты",
+    "title": "Учебный магазин. HTTP API",
     "version": "1.0.0",
-    "description": "Спецификация задачи 1, endpoints ещё не реализованы. Каждый сервис обслуживает операции только своего tag. Порты будут определены в задаче 2."
+    "description": "STORE выдаёт JWT. WAREHOUSE и TARIFFS принимают Bearer. Браузер обращается к STORE, для поставок использует префикс /warehouse."
   },
   "tags": [
     {
@@ -17,7 +17,261 @@
       "name": "STORE"
     }
   ],
+  "components": {
+    "securitySchemes": {
+      "adminJwt": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Токен администратора. Для GET /tariffs/quote подходит также токен WAREHOUSE."
+      },
+      "browserJwt": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "SHOP_ACCESS"
+      },
+      "csrf": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-XSRF-TOKEN",
+        "description": "Значение GET /auth/csrf в паре с cookie XSRF-TOKEN."
+      }
+    }
+  },
+  "security": [
+    {
+      "adminJwt": []
+    }
+  ],
   "paths": {
+    "/auth/token": {
+      "post": {
+        "tags": [
+          "STORE"
+        ],
+        "operationId": "issueAdminJwt",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username",
+                  "password"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Токен для клиента REST и срок действия в секундах.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "accessToken",
+                    "tokenType",
+                    "expiresIn"
+                  ],
+                  "properties": {
+                    "accessToken": {
+                      "type": "string"
+                    },
+                    "tokenType": {
+                      "type": "string",
+                      "enum": [
+                        "Bearer"
+                      ]
+                    },
+                    "expiresIn": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Не удалось войти."
+          }
+        }
+      }
+    },
+    "/auth/csrf": {
+      "get": {
+        "tags": [
+          "STORE"
+        ],
+        "operationId": "csrfToken",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Значение заголовка X-XSRF-TOKEN для запросов этой вкладки.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "token"
+                  ],
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": [
+          "STORE"
+        ],
+        "operationId": "browserLogin",
+        "security": [
+          {
+            "csrf": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username",
+                  "password"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "writeOnly": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "JWT установлен в cookie SHOP_ACCESS с HttpOnly."
+          },
+          "401": {
+            "description": "Не удалось войти."
+          },
+          "403": {
+            "description": "Недостаточно прав или неверный CSRF-токен."
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "STORE"
+        ],
+        "operationId": "browserLogout",
+        "security": [
+          {
+            "csrf": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cookie SHOP_ACCESS удалена."
+          },
+          "403": {
+            "description": "Недостаточно прав или неверный CSRF-токен."
+          }
+        }
+      }
+    },
+    "/ui/config": {
+      "get": {
+        "tags": [
+          "STORE"
+        ],
+        "operationId": "readShopSettings",
+        "security": [
+          {
+            "adminJwt": []
+          },
+          {
+            "browserJwt": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Настройки страниц.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "warehouseBaseUrl",
+                    "stores"
+                  ],
+                  "properties": {
+                    "warehouseBaseUrl": {
+                      "type": "string"
+                    },
+                    "stores": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "storeId",
+                          "displayName"
+                        ],
+                        "properties": {
+                          "storeId": {
+                            "type": "string"
+                          },
+                          "displayName": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Нужен действующий JWT."
+          },
+          "403": {
+            "description": "Недостаточно прав или неверный CSRF-токен."
+          }
+        }
+      }
+    },
     "/tariffs/quote": {
       "get": {
         "tags": [
@@ -68,6 +322,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "200": {
             "description": "Наценка и версия правила, выбранного из PostgreSQL для текущего запроса.",
             "headers": {
@@ -145,6 +401,8 @@
         "operationId": "listTariffRules",
         "parameters": [],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "200": {
             "description": "Текущие правила из БД.",
             "content": {
@@ -194,6 +452,8 @@
         "operationId": "createTariffRule",
         "parameters": [],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "201": {
             "description": "Новое правило версии 1.",
             "content": {
@@ -266,6 +526,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "200": {
             "description": "Правило из БД.",
             "content": {
@@ -336,6 +598,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "200": {
             "description": "Версия увеличена. Следующий расчёт учитывает изменения.",
             "content": {
@@ -416,6 +680,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "204": {
             "description": "Правило удалено и больше не участвует в расчётах."
           },
@@ -491,6 +757,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "200": {
             "description": "Сохраняемое состояние; POSTED не гарантирует наличие товара в STORE.",
             "content": {
@@ -573,6 +841,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "202": {
             "description": "Следующая фоновая попытка назначена немедленно; pricing ещё может не завершиться.",
             "content": {
@@ -645,6 +915,8 @@
         "description": "В каждой строке передайте категорию productType и код товара productId в формате UUID с дефисами. При повторной поставке того же товара используйте тот же UUID.",
         "parameters": [],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "202": {
             "description": "Учебный эмулятор: Kafka подтвердила DeliveryReceived; приёмка ещё может не начаться.",
             "content": {
@@ -704,6 +976,7 @@
           "STORE"
         ],
         "operationId": "getCatalog",
+        "security": [{"adminJwt":[]},{"browserJwt":[]}],
         "parameters": [
           {
             "name": "storeId",
@@ -717,6 +990,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "200": {
             "description": "Одна позиция продукта; нулевой остаток видим.",
             "content": {
@@ -776,6 +1051,7 @@
           "STORE"
         ],
         "operationId": "createCart",
+        "security": [{"adminJwt":[]},{"browserJwt":[],"csrf":[]}],
         "parameters": [
           {
             "name": "storeId",
@@ -789,6 +1065,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "201": {
             "description": "Пустая OPEN-корзина с version=0; запрос без body.",
             "content": {
@@ -848,6 +1126,7 @@
           "STORE"
         ],
         "operationId": "getCart",
+        "security": [{"adminJwt":[]},{"browserJwt":[]}],
         "parameters": [
           {
             "name": "storeId",
@@ -871,6 +1150,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "200": {
             "description": "OPEN показывает текущие цены; SUBMITTED — принятый snapshot.",
             "content": {
@@ -930,6 +1211,7 @@
           "STORE"
         ],
         "operationId": "setCartItem",
+        "security": [{"adminJwt":[]},{"browserJwt":[],"csrf":[]}],
         "parameters": [
           {
             "name": "storeId",
@@ -963,6 +1245,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "200": {
             "description": "Установлено итоговое quantity; version увеличена на 1, даже если quantity прежнее.",
             "content": {
@@ -1040,6 +1324,7 @@
           "STORE"
         ],
         "operationId": "removeCartItem",
+        "security": [{"adminJwt":[]},{"browserJwt":[],"csrf":[]}],
         "parameters": [
           {
             "name": "storeId",
@@ -1084,6 +1369,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "200": {
             "description": "Позиция удалена; version увеличена на 1.",
             "content": {
@@ -1153,6 +1440,7 @@
           "STORE"
         ],
         "operationId": "submitCart",
+        "security": [{"adminJwt":[]},{"browserJwt":[],"csrf":[]}],
         "parameters": [
           {
             "name": "storeId",
@@ -1188,6 +1476,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "202": {
             "description": "Commit завершён: количество списано, корзина закрыта, snapshot в outbox. Повтор возвращает прежнюю операцию.",
             "content": {
@@ -1267,6 +1557,7 @@
           "STORE"
         ],
         "operationId": "getSubmission",
+        "security": [{"adminJwt":[]},{"browserJwt":[]}],
         "parameters": [
           {
             "name": "storeId",
@@ -1290,6 +1581,8 @@
           }
         ],
         "responses": {
+          "401": {"description": "Нужен действующий JWT."},
+          "403": {"description": "Недостаточно прав или неверный CSRF-токен."},
           "200": {
             "description": "Только состояние передачи; PUBLISHED означает broker ack, не оплату.",
             "content": {

@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { productUuid, purchasePrice } from '../store-service/src/main/resources/static/ui-common.js';
+import { productUuid, purchasePrice, isDefinitiveRejection } from '../store-service/src/main/resources/static/ui-common.js';
+
+/** После потери ответа отказ во входе не отменяет предыдущую попытку. Ключ и событие нужно оставить. */
+test('Отказ в доступе сохраняет исходные данные для повтора', function retryAfterLogin() {
+    assert.equal(isDefinitiveRejection(401), false);
+    assert.equal(isDefinitiveRejection(403), false);
+    assert.equal(isDefinitiveRejection(503), false);
+    assert.equal(isDefinitiveRejection(409), true);
+    assert.equal(isDefinitiveRejection(400), true);
+});
 
 /**
  * Unit / Pure Functions. Поставщик вводит один UUID строчными и заглавными буквами. Сравниваем обе строки

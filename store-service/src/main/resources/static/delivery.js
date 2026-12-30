@@ -1,10 +1,11 @@
-import { api, element, productTypes, productUuid, purchasePrice, readState, writeState, loadStorePicker } from './ui-common.js';
+import { api, element, productTypes, productUuid, purchasePrice, readState, writeState, loadStorePicker, isDefinitiveRejection } from './ui-common.js';
 
 const form = document.querySelector('#delivery-form');
 const picker = document.querySelector('#store-id');
 const message = document.querySelector('#message');
 const result = document.querySelector('#delivery-result');
-let store, record, warehouse, busy = true, timer;
+const warehouse = '/warehouse';
+let store, record, busy = true, timer;
 
 /** Returns the supplier workflow key for this store in this tab. */
 function storageKey() { return `shop:v1:delivery:${store}`; }
@@ -85,12 +86,13 @@ async function onSend(event) {
 }
 
 /** Publishes the exact saved envelope; definitive rejection releases the form, whereas network/5xx keeps the retry identity. */
+/** Отправляет сохранённое событие через STORE. При истечении входа повторит его с прежними eventId и deliveryId. */
 async function publish() {
     try {
         const published = await api(`${warehouse}/technical/deliveries`, 'POST', record.event);
         save({ ...record, published }); await poll();
     } catch (failure) {
-        if (!record.published && failure.status >= 400 && failure.status < 500) save(null);
+        if (!record.published && isDefinitiveRejection(failure.status)) save(null);
         throw failure;
     }
 }
@@ -129,7 +131,7 @@ function onNew() {
 async function start() {
     try {
         controls();
-        warehouse = await loadStorePicker(picker);
+        await loadStorePicker(picker);
         for (const [code, label] of Object.entries(productTypes)) {
             form.elements.type.add(new Option(label, code));
         }

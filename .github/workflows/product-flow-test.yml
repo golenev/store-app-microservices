@@ -25,6 +25,7 @@ jobs:
         with:
           name: reactor-junit-results
           path: |
+            shop-security/target/surefire-reports/
             contract-tests/target/surefire-reports/
             store-service/target/surefire-reports/
             tariffs-service/target/surefire-reports/
@@ -36,6 +37,15 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Подготовить одноразовый ключ и пароль для стенда
+        shell: bash
+        run: |
+          key=$(openssl rand -base64 32)
+          password=$(openssl rand -hex 18)
+          echo "::add-mask::$key"
+          echo "::add-mask::$password"
+          echo "SHOP_JWT_SECRET=$key" >> "$GITHUB_ENV"
+          echo "SHOP_ADMIN_PASSWORD=$password" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -80,68 +90,87 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - name: Подготовить одноразовый ключ и пароль для стенда
+        shell: bash
+        run: |
+          key=$(openssl rand -base64 32)
+          password=$(openssl rand -hex 18)
+          echo "::add-mask::$key"
+          echo "::add-mask::$password"
+          echo "SHOP_JWT_SECRET=$key" >> "$GITHUB_ENV"
+          echo "SHOP_ADMIN_PASSWORD=$password" >> "$GITHUB_ENV"
       - name: Build and start all services
         run: docker compose up -d --build --wait --wait-timeout 180
+      - name: Проверить защиту трёх API и получить JWT администратора
+        shell: bash
+        run: |
+          for url in http://localhost:6789/stores/S-1/catalog http://localhost:6791/stores/S-1/deliveries/D-1 http://localhost:6790/tariffs/rules; do
+            test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' "$url")" = 401
+          done
+          credentials=$(jq -nc '{username:"admin", password:env.SHOP_ADMIN_PASSWORD}')
+          token=$(curl --fail --silent -H 'Content-Type: application/json' -d "$credentials" http://localhost:6789/auth/token | jq -er '.accessToken')
+          echo "::add-mask::$token"
+          echo "SHOP_TOKEN=$token" >> "$GITHUB_ENV"
       - name: Verify tariff quotes after rule changes
         shell: bash
         run: |
           rule='{"productType":"NON_FOOD","cityId":"CI_TARIFF","currency":"RUB","lowerBound":"0.00","upperBound":null,"markupRate":"0.20"}'
-          id=$(curl --fail --silent -H 'Content-Type: application/json' -d "$rule" http://localhost:6790/tariffs/rules | jq -r '.tariffRuleId')
+          id=$(curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -H 'Content-Type: application/json' -d "$rule" http://localhost:6790/tariffs/rules | jq -r '.tariffRuleId')
           quote='http://localhost:6790/tariffs/quote?productType=NON_FOOD&purchasePrice=100.00&currency=RUB&cityId=CI_TARIFF'
-          curl --fail --silent "$quote" | jq -e '.markupRate == "0.20" and .tariffVersion == 1'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" "$quote" | jq -e '.markupRate == "0.20" and .tariffVersion == 1'
           updated='{"productType":"NON_FOOD","cityId":"CI_TARIFF","currency":"RUB","lowerBound":"0.00","upperBound":null,"markupRate":"0.30"}'
-          curl --fail --silent -X PUT -H 'Content-Type: application/json' -d "$updated" "http://localhost:6790/tariffs/rules/$id" | jq -e '.version == 2'
-          curl --fail --silent "$quote" | jq -e '.markupRate == "0.30" and .tariffVersion == 2'
-          curl --fail --silent -X DELETE "http://localhost:6790/tariffs/rules/$id"
-          test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$quote")" = 404
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -X PUT -H 'Content-Type: application/json' -d "$updated" "http://localhost:6790/tariffs/rules/$id" | jq -e '.version == 2'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" "$quote" | jq -e '.markupRate == "0.30" and .tariffVersion == 2'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -X DELETE "http://localhost:6790/tariffs/rules/$id"
+          test "$(curl -H "Authorization: Bearer $SHOP_TOKEN" --silent --show-error --output /dev/null --write-out '%{http_code}' "$quote")" = 404
       - name: Verify warehouse delivery and GoodsPosted outbox
         shell: bash
         run: |
-          curl --fail --silent -H 'Content-Type: application/json' --data-binary @contract-tests/contracts/examples/events/delivery-received.json http://localhost:6791/technical/deliveries | jq -e '.publicationStatus == "PUBLISHED"'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -H 'Content-Type: application/json' --data-binary @contract-tests/contracts/examples/events/delivery-received.json http://localhost:6791/technical/deliveries | jq -e '.publicationStatus == "PUBLISHED"'
           for attempt in $(seq 1 30); do
-            if curl --fail --silent http://localhost:6791/stores/S-1/deliveries/D-1 | jq -e '.state == "POSTED" and .items[0].salePrice == "120.00"'; then break; fi
+            if curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6791/stores/S-1/deliveries/D-1 | jq -e '.state == "POSTED" and .items[0].salePrice == "120.00"'; then break; fi
             sleep 1
           done
-          curl --fail --silent http://localhost:6791/stores/S-1/deliveries/D-1 | jq -e '.state == "POSTED" and .attemptCount >= 1'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6791/stores/S-1/deliveries/D-1 | jq -e '.state == "POSTED" and .attemptCount >= 1'
           for attempt in $(seq 1 30); do
             status=$(docker compose exec -T -e PGPASSWORD=warehouse_local postgres psql -h localhost -U warehouse_app -d warehouse_db -Atc "SELECT publication_status FROM warehouse_outbox WHERE store_id='S-1' AND delivery_id='D-1'")
             if test "$status" = PUBLISHED; then break; fi
             sleep 1
           done
           test "$status" = PUBLISHED
-          curl --fail --silent -H 'Content-Type: application/json' --data-binary @contract-tests/contracts/examples/events/delivery-received.json http://localhost:6791/technical/deliveries | jq -e '.publicationStatus == "PUBLISHED"'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -H 'Content-Type: application/json' --data-binary @contract-tests/contracts/examples/events/delivery-received.json http://localhost:6791/technical/deliveries | jq -e '.publicationStatus == "PUBLISHED"'
       - name: Verify STORE inventory and independent carts
         shell: bash
         run: |
           for attempt in $(seq 1 30); do
-            if curl --fail --silent http://localhost:6789/stores/S-1/catalog | jq -e '.items | length == 1'; then break; fi
+            if curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6789/stores/S-1/catalog | jq -e '.items | length == 1'; then break; fi
             sleep 1
           done
-          curl --fail --silent http://localhost:6789/stores/S-1/catalog | jq -e '.items[0].availableQuantity == 10 and .items[0].unitPrice == "120.00"'
-          stock=$(curl --fail --silent http://localhost:6789/stores/S-1/catalog | jq -r '.items[0].stockItemId')
-          first=$(curl --fail --silent -X POST http://localhost:6789/stores/S-1/carts | jq -r '.cartId')
-          second=$(curl --fail --silent -X POST http://localhost:6789/stores/S-1/carts | jq -r '.cartId')
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6789/stores/S-1/catalog | jq -e '.items[0].availableQuantity == 10 and .items[0].unitPrice == "120.00"'
+          stock=$(curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6789/stores/S-1/catalog | jq -r '.items[0].stockItemId')
+          first=$(curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -X POST http://localhost:6789/stores/S-1/carts | jq -r '.cartId')
+          second=$(curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -X POST http://localhost:6789/stores/S-1/carts | jq -r '.cartId')
           test "$first" != "$second"
           for cart in "$first" "$second"; do
-            curl --fail --silent -X PUT -H 'Content-Type: application/json' -d '{"quantity":10,"expectedCartVersion":0}' "http://localhost:6789/stores/S-1/carts/$cart/items/$stock" | jq -e '.version == 1 and .totalAmount == "1200.00"'
+            curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -X PUT -H 'Content-Type: application/json' -d '{"quantity":10,"expectedCartVersion":0}' "http://localhost:6789/stores/S-1/carts/$cart/items/$stock" | jq -e '.version == 1 and .totalAmount == "1200.00"'
           done
-          curl --fail --silent http://localhost:6789/stores/S-1/catalog | jq -e '.items[0].availableQuantity == 10'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6789/stores/S-1/catalog | jq -e '.items[0].availableQuantity == 10'
           printf 'SMOKE_CART=%s\n' "$first" >> "$GITHUB_ENV"
       - name: Verify atomic STORE submission and OrderSubmitted outbox
         shell: bash
         run: |
-          stock=$(curl --fail --silent http://localhost:6789/stores/S-1/catalog | jq -r '.items[0].stockItemId')
-          curl --fail --silent -X PUT -H 'Content-Type: application/json' -d '{"quantity":3,"expectedCartVersion":1}' "http://localhost:6789/stores/S-1/carts/$SMOKE_CART/items/$stock" | jq -e '.version == 2 and .totalAmount == "360.00"'
-          accepted=$(curl --fail --silent -X POST -H 'Content-Type: application/json' -H 'Idempotency-Key: compose-submit' -d '{"expectedCartVersion":2}' "http://localhost:6789/stores/S-1/carts/$SMOKE_CART/submit")
+          stock=$(curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6789/stores/S-1/catalog | jq -r '.items[0].stockItemId')
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -X PUT -H 'Content-Type: application/json' -d '{"quantity":3,"expectedCartVersion":1}' "http://localhost:6789/stores/S-1/carts/$SMOKE_CART/items/$stock" | jq -e '.version == 2 and .totalAmount == "360.00"'
+          accepted=$(curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -X POST -H 'Content-Type: application/json' -H 'Idempotency-Key: compose-submit' -d '{"expectedCartVersion":2}' "http://localhost:6789/stores/S-1/carts/$SMOKE_CART/submit")
           submission=$(printf '%s' "$accepted" | jq -r '.submissionId')
           for attempt in $(seq 1 30); do
-            if curl --fail --silent "http://localhost:6789/stores/S-1/submissions/$submission" | jq -e '.publicationStatus == "PUBLISHED" and .publishedAt != null'; then break; fi
+            if curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" "http://localhost:6789/stores/S-1/submissions/$submission" | jq -e '.publicationStatus == "PUBLISHED" and .publishedAt != null'; then break; fi
             sleep 1
           done
-          curl --fail --silent "http://localhost:6789/stores/S-1/submissions/$submission" | jq -e '.publicationStatus == "PUBLISHED"'
-          repeated=$(curl --fail --silent -X POST -H 'Content-Type: application/json' -H 'Idempotency-Key: compose-submit' -d '{"expectedCartVersion":2}' "http://localhost:6789/stores/S-1/carts/$SMOKE_CART/submit" | jq -r '.submissionId')
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" "http://localhost:6789/stores/S-1/submissions/$submission" | jq -e '.publicationStatus == "PUBLISHED"'
+          repeated=$(curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" -X POST -H 'Content-Type: application/json' -H 'Idempotency-Key: compose-submit' -d '{"expectedCartVersion":2}' "http://localhost:6789/stores/S-1/carts/$SMOKE_CART/submit" | jq -r '.submissionId')
           test "$repeated" = "$submission"
-          curl --fail --silent http://localhost:6789/stores/S-1/catalog | jq -e '.items[0].availableQuantity == 7'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6789/stores/S-1/catalog | jq -e '.items[0].availableQuantity == 7'
           printf 'SMOKE_SUBMISSION=%s\n' "$submission" >> "$GITHUB_ENV"
       - name: Verify health, roles and restart persistence
         shell: bash
@@ -155,12 +184,12 @@ jobs:
           test "$(docker compose exec -T -e PGPASSWORD=tariffs_local postgres psql -h localhost -U tariffs_app -d tariffs_db -Atc 'SELECT count(*) FROM tariffs')" = 7
           test "$(docker compose exec -T -e PGPASSWORD=tariffs_local postgres psql -h localhost -U tariffs_app -d tariffs_db -Atc 'SELECT count(*) FROM tariff_rules')" = 30
           test "$(docker compose exec -T -e PGPASSWORD=warehouse_local postgres psql -h localhost -U warehouse_app -d warehouse_db -Atc 'SELECT count(*) FROM stores')" = 2
-          curl --fail --silent http://localhost:6791/stores/S-1/deliveries/D-1 | jq -e '.state == "POSTED" and .deliverySequence == 1 and .items[0].salePrice == "120.00"'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6791/stores/S-1/deliveries/D-1 | jq -e '.state == "POSTED" and .deliverySequence == 1 and .items[0].salePrice == "120.00"'
           test "$(docker compose exec -T -e PGPASSWORD=warehouse_local postgres psql -h localhost -U warehouse_app -d warehouse_db -Atc "SELECT count(*) FROM warehouse_outbox WHERE store_id='S-1' AND delivery_id='D-1' AND publication_status='PUBLISHED'")" = 1
-          curl --fail --silent http://localhost:6789/stores/S-1/catalog | jq -e '.items | length == 1'
-          curl --fail --silent http://localhost:6789/stores/S-1/catalog | jq -e '.items[0].availableQuantity == 7 and .items[0].unitPrice == "120.00"'
-          curl --fail --silent "http://localhost:6789/stores/S-1/carts/$SMOKE_CART" | jq -e '.state == "SUBMITTED" and .version == 3 and .items[0].quantity == 3 and .totalAmount == "360.00"'
-          curl --fail --silent "http://localhost:6789/stores/S-1/submissions/$SMOKE_SUBMISSION" | jq -e '.publicationStatus == "PUBLISHED"'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6789/stores/S-1/catalog | jq -e '.items | length == 1'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" http://localhost:6789/stores/S-1/catalog | jq -e '.items[0].availableQuantity == 7 and .items[0].unitPrice == "120.00"'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" "http://localhost:6789/stores/S-1/carts/$SMOKE_CART" | jq -e '.state == "SUBMITTED" and .version == 3 and .items[0].quantity == 3 and .totalAmount == "360.00"'
+          curl --fail --silent -H "Authorization: Bearer $SHOP_TOKEN" "http://localhost:6789/stores/S-1/submissions/$SMOKE_SUBMISSION" | jq -e '.publicationStatus == "PUBLISHED"'
           test "$(docker compose exec -T -e PGPASSWORD=store_local postgres psql -h localhost -U store_app -d store_db -Atc 'SELECT count(*) FROM stock_movements')" = 1
           test "$(docker compose exec -T -e PGPASSWORD=store_local postgres psql -h localhost -U store_app -d store_db -Atc 'SELECT count(*) FROM stock_expenses WHERE quantity=3')" = 1
           test "$(docker compose exec -T -e PGPASSWORD=store_local postgres psql -h localhost -U store_app -d store_db -Atc "SELECT count(*) FROM store_outbox WHERE publication_status='PUBLISHED'")" = 1
@@ -169,7 +198,7 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: ui-tests/package-lock.json
-      - name: Run unchanged JavaScript unit tests
+      - name: Run JavaScript unit tests
         working-directory: ui-tests
         run: npm ci && npm run test:unit
       - name: Save Compose diagnostics

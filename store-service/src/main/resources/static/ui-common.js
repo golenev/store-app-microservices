@@ -1,3 +1,5 @@
+import { csrfHeaders, requireLogin } from './login.js';
+
 /** Named HTTP failure; status zero/5xx represents an uncertain mutation outcome and requires reuse of persisted identifiers. */
 export class ApiError extends Error {
     /** Receives a safe display message and protocol status/code without leaking response bodies or credentials. */
@@ -14,6 +16,8 @@ export const productTypes = Object.freeze({
 });
 
 const messages = {
+    UNAUTHORIZED: 'Войдите в магазин ещё раз.',
+    ACCESS_DENIED: 'Доступ запрещён. Обновите страницу перед повтором.',
     INSUFFICIENT_STOCK: 'Товара уже недостаточно. Остаток обновлён; уменьшите количество в корзине.',
     CART_VERSION_CONFLICT: 'Корзина изменилась. Показана её актуальная версия; проверьте состав перед повтором.',
     CART_ALREADY_SUBMITTED: 'Эта корзина уже оформлена. Откройте новую корзину для следующей покупки.',
@@ -24,17 +28,26 @@ const messages = {
 };
 
 /** Sends bounded JSON requests without auth/cookies, preserving numeric money strings and rejecting unreadable successful responses as uncertain. */
+/**
+ * Отправляет JSON на тот же сайт с cookie входа и CSRF при изменениях. Возвращает данные ответа,
+ * при HTTP 401 отправляет на вход, при сбое сохраняет неопределённый результат для повтора.
+ */
 export async function api(url, method = 'GET', body, extraHeaders = {}) {
     const controller = new AbortController();
     const timer = setTimeout(abortRequest, 15000);
     /** Aborts only this request; cancellation does not imply that a server-side mutation rolled back. */
     function abortRequest() { controller.abort(); }
     try {
+        const csrf = method === 'GET' ? {} : await csrfHeaders(controller.signal);
         const response = await fetch(url, {
-            method, signal: controller.signal, credentials: 'omit', cache: 'no-store',
-            headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...extraHeaders },
+            method, signal: controller.signal, credentials: 'same-origin', mode: 'same-origin', cache: 'no-store',
+            headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...extraHeaders, ...csrf },
             ...(body === undefined ? {} : { body: JSON.stringify(body) })
         });
+        if (response.status === 401) {
+            requireLogin();
+            throw new ApiError(messages.UNAUTHORIZED, 401, 'UNAUTHORIZED');
+        }
         const data = await response.json();
         if (!response.ok) throw new ApiError(messages[data.code] || 'Сервис отклонил запрос.', response.status, data.code);
         return data;
@@ -42,6 +55,11 @@ export async function api(url, method = 'GET', body, extraHeaders = {}) {
         if (failure instanceof ApiError) throw failure;
         throw new ApiError('Не удалось получить ответ сервиса. Результат отправки неизвестен.');
     } finally { clearTimeout(timer); }
+}
+
+/** Возвращает true только при окончательном отказе. Ошибка доступа не раскрывает результат предыдущей попытки. */
+export function isDefinitiveRejection(status) {
+    return status >= 400 && status < 500 && status !== 401 && status !== 403;
 }
 
 /** Reads only this tab's scoped workflow state; unreadable or unavailable storage fails closed instead of discarding an uncertain operation. */

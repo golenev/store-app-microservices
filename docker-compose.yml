@@ -63,6 +63,10 @@ services:
     ports: ['${STORE_PORT:-6789}:6789']
     environment:
       SERVER_PORT: 6789
+      SHOP_JWT_SECRET: ${SHOP_JWT_SECRET:-}
+      SHOP_ADMIN_PASSWORD: ${SHOP_ADMIN_PASSWORD:-}
+      SHOP_SECURE_COOKIE: ${SHOP_SECURE_COOKIE:-false}
+      WAREHOUSE_BASE_URL: http://warehouse-service:6791
       DB_URL: jdbc:postgresql://postgres:5432/store_db
       DB_USER: store_app
       DB_PASSWORD: store_local
@@ -80,6 +84,7 @@ services:
     ports: ['${TARIFFS_PORT:-6790}:6790']
     environment:
       SERVER_PORT: 6790
+      SHOP_JWT_SECRET: ${SHOP_JWT_SECRET:-}
       DB_URL: jdbc:postgresql://postgres:5432/tariffs_db
       DB_USER: tariffs_app
       DB_PASSWORD: tariffs_local
@@ -91,6 +96,7 @@ services:
     ports: ['${WAREHOUSE_PORT:-6791}:6791']
     environment:
       SERVER_PORT: 6791
+      SHOP_JWT_SECRET: ${SHOP_JWT_SECRET:-}
       DB_URL: jdbc:postgresql://postgres:5432/warehouse_db
       DB_USER: warehouse_app
       DB_PASSWORD: warehouse_local

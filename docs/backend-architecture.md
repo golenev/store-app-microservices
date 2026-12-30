@@ -39,6 +39,12 @@ HTTP проходит через `ShopController` → `CartService` или `Subm
 
 `StoreSender` захватывает сохранённое событие через сервис, публикует его после завершения SQL-транзакции и фиксирует результат по токену владельца. Повтор публикации сохраняет eventId и содержимое.
 
+## Единый вход
+
+Библиотека [shop-security](../shop-security/src/main/java/com/shop/security) собирается вместе с сервисами. В ней проверяются подпись, срок, получатель и издатель JWT. [STORE](../store-service/src/main/java/com/shop/store/config/StoreSecurity.java) принимает cookie сайта или явный Bearer. [WAREHOUSE](../warehouse-service/src/main/java/com/shop/warehouse/config/WarehouseSecurity.java) и [TARIFFS](../tariffs-service/src/main/java/com/tariffs/config/TariffSecurity.java) принимают только Bearer.
+
+При входе `AdminUsers` читает запись из `admin_users`, Spring Security сверяет пароль с хешем, `AuthController` выдаёт JWT. Состояние HTTP-сессии не хранится. Для формы поставки `DeliveryGatewayController` и `DeliveryGateway` передают исходное событие или запрос статуса в WAREHOUSE, не открывая транзакцию и не пересылая браузерные cookie. Правила товаров и публикация в Kafka остаются в WAREHOUSE. Вызов TARIFFS использует отдельное право PRICING.
+
 ## WAREHOUSE
 
 `DeliveryReceivedListener` → `DeliveryService` → `DeliveryRepository` сохраняет приёмку или диагностику до подтверждения Kafka. `DeliveryPricingService` получает захват, запрашивает тарифы через `TariffClient` вне SQL-транзакции и передаёт полный результат обратно в сервис. `post` атомарно сохраняет рассчитанные строки, POSTED и GoodsPosted outbox, проверяя токен под блокировкой.

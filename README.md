@@ -21,15 +21,30 @@
 
 **[Как работает магазин](docs/business-rules.md)** · [Категории и наценки](docs/business-rules.md#категории-и-наценки) · [Что означают статусы поставки](docs/business-rules.md#приёмка-и-появление-товара-в-каталоге)
 
-Авторизации, оплаты, отмен и дальнейшего исполнения заявок нет.
+Каталог, корзина и поставки доступны после одного входа администратора. Spring Security проверяет JWT в трёх сервисах. [Вход через REST и ограничения](contract-tests/contracts/README.md#вход-администратора). Оплаты, отмен и дальнейшего исполнения заявок нет.
 
 ## Быстрый запуск
 
-Нужен Docker с Compose v2. Из корня репозитория:
+Нужны Docker с Compose v2, общий ключ подписи и пароль для первого запуска. Для локального стенда задайте их в терминале, из которого будете запускать Compose и E2E. Пароль должен содержать не менее 12 символов и занимать до 72 байт UTF-8.
 
-```shell
+В PowerShell 7.2 и новее
+
+```powershell
+$env:SHOP_JWT_SECRET = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$env:SHOP_ADMIN_PASSWORD = Read-Host "Пароль admin" -MaskInput
 docker compose up -d --build
 ```
+
+В Bash
+
+```bash
+export SHOP_JWT_SECRET="$(openssl rand -base64 32)"
+read -rs -p "Пароль admin: " SHOP_ADMIN_PASSWORD
+export SHOP_ADMIN_PASSWORD
+docker compose up -d --build
+```
+
+Откройте [страницу входа](http://localhost:6789/login.html), введите `admin` и заданный пароль. STORE создаёт запись в PostgreSQL один раз после миграции V6. При повторном запуске используйте исходный пароль. Смена переменной не сбрасывает пароль и блокировку. Все три приложения должны получить один и тот же `SHOP_JWT_SECRET` в Base64. При смене ключа пересоздайте все три контейнера и войдите заново. JWT действует 15 минут.
 
 Откройте [магазин](http://localhost:6789/index.html). Выберите Москву (`S-1`) или Санкт-Петербург (`S-2`) и отправьте товар через [форму поставщика](http://localhost:6789/send-to-kafka.html). После `POSTED` проверьте [каталог](http://localhost:6789/products.html) того же магазина. STORE получает приход через Kafka, поэтому товар может появиться с задержкой.
 
@@ -43,7 +58,7 @@ docker compose up -d --build
 
 Магазины и начальные тарифы создаёт Flyway. Миграции не удаляют старые поставки. Для остановки с сохранением данных выполните `docker compose down`.
 
-Для запуска из IDEA нужны JDK 21 и Maven 3.9+: поднимите инфраструктуру командой `docker compose up -d --wait postgres kafka`, импортируйте корневой `pom.xml` и запустите `TariffsServiceApplication`, `WarehouseServiceApplication`, `StoreServiceApplication`.
+Для запуска из IDEA нужны JDK 21 и Maven 3.9+. Поднимите инфраструктуру командой `docker compose up -d --wait postgres kafka`, импортируйте корневой `pom.xml` и задайте общий ключ в конфигурациях `TariffsServiceApplication`, `WarehouseServiceApplication`, `StoreServiceApplication`. Для первого запуска STORE задайте также пароль. Для запуска E2E из IDEA укажите в конфигурации тестов `SHOP_ADMIN_PASSWORD`.
 
 ## Проверки
 
@@ -51,7 +66,7 @@ docker compose up -d --build
 
 Например, магазин уже списал товар, а покупатель не увидел подтверждения и обновил страницу. В таблице [«Повтор оформления»](docs/test-scenarios.md#повтор-оформления) видно, как проверить повторное списание в базе и зачем отдельно проверять, какой запрос отправит браузер.
 
-Четыре уровня магазина включают отдельные функции, компоненты без БД, компоненты с PostgreSQL или настоящим HTTP-клиентом и пять E2E на одном стенде. Например, `mvn -pl tariffs-service "-Dgroups=component" test` запускает компонентные тесты тарифов без Docker.
+Четыре уровня магазина включают отдельные функции, компоненты без БД, компоненты с PostgreSQL или настоящим HTTP-клиентом и пять E2E на одном стенде. Например, `mvn -pl tariffs-service -am "-Dgroups=component" test` собирает также общую библиотеку `shop-security` и запускает компонентные тесты тарифов без Docker.
 
 В этом репозитории [Shop Runtime CI](.github/workflows/product-flow-test.yml) запускается вручную. Открытие и обновление PR не запускают тесты. Для проверки перед слиянием в GitHub откройте **Actions → Shop Runtime CI → Run workflow**, выберите ветку PR и подтвердите запуск.
 
