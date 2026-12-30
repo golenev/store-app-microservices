@@ -47,6 +47,8 @@ docker compose up -d --build
 
 ## Проверки
 
+В этом репозитории [Shop Runtime CI](.github/workflows/product-flow-test.yml) запускается вручную. Открытие и обновление PR не запускают тесты. Для проверки перед слиянием в GitHub откройте **Actions → Shop Runtime CI → Run workflow**, выберите ветку PR и подтвердите запуск.
+
 Java-тесты и проверка структуры backend (JDK 21, Maven, Python и работающий Docker):
 
 ```shell
