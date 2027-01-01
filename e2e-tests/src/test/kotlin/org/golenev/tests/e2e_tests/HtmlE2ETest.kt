@@ -6,6 +6,8 @@ import com.codeborne.selenide.WebDriverConditions.url
 import com.codeborne.selenide.WebDriverRunner.getSelenideProxy
 import com.codeborne.selenide.WebDriverRunner.getWebDriver
 import com.fasterxml.jackson.module.kotlin.readValue
+import io.kotest.assertions.throwables.shouldNotThrow
+import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -52,16 +54,20 @@ class HtmlE2ETest : BrowserTest() {
      * чтобы установить cookie на домене магазина до перехода на защищённую страницу поставщика.
      * Передаёт в запрос входа cookie и токен из ответа CSRF. Проверяет статус каждого ответа
      * до чтения данных, чтобы при отказе STORE была видна причина остановки.
-     * При отказе WebDriver сообщает только тип ошибки, поскольку команда может содержать JWT.
+     * Если WebDriver отклонил cookie, проверка сохраняет исходную причину отказа.
      */
     @BeforeEach
     fun loginViaApiTemplate() {
         step("Входим через API STORE и передаём cookie администратора в браузер") {
             val password = Environment.ADMIN_PASSWORD
             val csrfResponse = StoreServiceDao.getCsrf()
-            csrfResponse.then().statusCode(200)
-            val csrfCookie = checkNotNull(csrfResponse.cookie("XSRF-TOKEN")) { "STORE не вернул cookie XSRF-TOKEN" }
-            val csrfToken = checkNotNull(csrfResponse.jsonPath().getString("token")) { "STORE не вернул токен CSRF" }
+            csrfResponse.statusCode.shouldBe(200)
+            val csrfCookie = withClue("STORE не вернул cookie XSRF-TOKEN") {
+                csrfResponse.cookie("XSRF-TOKEN").shouldNotBeNull()
+            }
+            val csrfToken = withClue("STORE не вернул токен CSRF") {
+                csrfResponse.jsonPath().getString("token").shouldNotBeNull()
+            }
 
             val loginResponse = StoreServiceDao.login(
                 username = "admin",
@@ -69,9 +75,11 @@ class HtmlE2ETest : BrowserTest() {
                 csrfCookie = csrfCookie,
                 csrfToken = csrfToken
             )
-            loginResponse.then().statusCode(204)
-            val access = loginResponse.detailedCookie("SHOP_ACCESS")
-            check(access != null && !access.value.isNullOrBlank()) { "STORE не вернул cookie SHOP_ACCESS после входа" }
+            loginResponse.statusCode.shouldBe(204)
+            val access = withClue("STORE не вернул cookie SHOP_ACCESS после входа") {
+                loginResponse.detailedCookie("SHOP_ACCESS").shouldNotBeNull()
+            }
+            access.value.shouldNotBeNull().shouldNotBeBlank()
 
             val publicUrl = "${Environment.STORE_URL.trimEnd('/')}/shop.css"
             open(publicUrl)
@@ -83,10 +91,8 @@ class HtmlE2ETest : BrowserTest() {
                 .sameSite(access.sameSite)
                 .expiresOn(access.expiryDate)
                 .build()
-            try {
+            shouldNotThrow<WebDriverException> {
                 getWebDriver().manage().addCookie(cookie)
-            } catch (failure: WebDriverException) {
-                error("Не удалось установить cookie SHOP_ACCESS (${failure.javaClass.simpleName})")
             }
         }
     }
