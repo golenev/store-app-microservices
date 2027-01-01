@@ -1,6 +1,12 @@
 package org.golenev.tests.e2e_tests
 
+import com.codeborne.selenide.Condition.visible
+import com.codeborne.selenide.Selenide.open
+import com.codeborne.selenide.Selenide.webdriver
+import com.codeborne.selenide.WebDriverConditions.url
+import com.codeborne.selenide.WebDriverConditions.urlStartingWith
 import com.codeborne.selenide.WebDriverRunner.getSelenideProxy
+import com.codeborne.selenide.WebDriverRunner.getWebDriver
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldHaveSize
@@ -18,6 +24,7 @@ import org.golenev.db.tables.inventory.InventoryRow
 import org.golenev.tests.BrowserTest
 import org.golenev.ui.config.captureNewCartId
 import org.golenev.ui.config.interceptResponseBody
+import org.golenev.ui.pages.LoginPage
 import org.golenev.ui.pages.catalogPage
 import org.golenev.ui.pages.supplierPage
 import org.golenev.utils.JsonUtils
@@ -25,7 +32,6 @@ import org.golenev.utils.kafka.consumer.ConsumedMessage
 import org.golenev.utils.kafka.consumer.ConsumerKafkaConfig
 import org.golenev.utils.kafka.consumer.runService
 import org.golenev.utils.step
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -37,7 +43,7 @@ import java.util.UUID
  */
 @Epic("Учебный магазин")
 @Feature("Поставка и заявка через браузер до сообщения получателю")
-@DisplayName("От поставки товара до сообщения о покупке в Kafka")
+@DisplayName("От входа в магазин до сообщения о покупке в Kafka")
 class UiOrderKafkaE2ETest : BrowserTest() {
     private val storeId = "S-1"
     private val topic = "store.order-submitted"
@@ -51,8 +57,7 @@ class UiOrderKafkaE2ETest : BrowserTest() {
     }
 
     /** Начинает читать Kafka до первой поставки. Каждый тест слушает сообщения независимо от остальных. */
-    @BeforeEach
-    fun startConsumer() {
+    private fun startConsumer() {
         consumer.start()
     }
 
@@ -64,6 +69,9 @@ class UiOrderKafkaE2ETest : BrowserTest() {
     }
 
     /**
+     * Без входа магазин перенаправляет на форму. После ввода пароля открывается главная страница.
+     * В том же браузере администратор отправляет поставки и оформляет покупку без повторного входа.
+     *
      * E2E. Покупатель берёт два кабеля по 120 ₽ и адаптер за 625 ₽. Читаем из Kafka сообщение об этой покупке
      * и сверяем обе позиции и сумму 865 ₽. По сумме в базе магазина не заметим, если в Kafka ушли только
      * кабели.
@@ -76,6 +84,24 @@ class UiOrderKafkaE2ETest : BrowserTest() {
     @AllureId("162")
     @DisplayName("В заявке на 865 ₽ два кабеля по 120 ₽ и один адаптер за 625 ₽")
     fun shouldPublishEveryLineOfUiOrderWithDifferentTariffs() {
+        val storeUrl = Environment.STORE_URL.trimEnd('/')
+        val loginPage = LoginPage()
+        step("Открываем главную без входа и проверяем переход на форму авторизации") {
+            open("$storeUrl/index.html")
+            webdriver().shouldHave(urlStartingWith("$storeUrl/login.html?"))
+            loginPage.form.shouldBe(visible)
+        }
+        step("Вводим логин admin и пароль, нажимаем «Войти»") {
+            loginPage.username.setValue("admin")
+            getWebDriver().findElement(loginPage.password).sendKeys(Environment.ADMIN_PASSWORD)
+            loginPage.signIn.click()
+        }
+        step("Проверяем возврат на главную страницу и появление кнопки «Выйти»") {
+            webdriver().shouldHave(url("$storeUrl/index.html"))
+            loginPage.logout.shouldBe(visible)
+        }
+        startConsumer()
+
         val firstProductId = UUID.randomUUID().toString()
         val secondProductId = UUID.randomUUID().toString()
         val firstName = "Кабель — тариф 20%"

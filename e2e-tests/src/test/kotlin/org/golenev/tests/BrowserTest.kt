@@ -5,8 +5,6 @@ import com.codeborne.selenide.logevents.LogEventListener
 import com.codeborne.selenide.logevents.SelenideLogger
 import org.golenev.ui.allure.UiElementNameRegistry
 import org.golenev.ui.config.DriverConfig
-import org.golenev.ui.pages.LoginPage
-import org.golenev.utils.step
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 
@@ -16,19 +14,6 @@ abstract class BrowserTest {
     @BeforeEach
     fun prepareBrowser() {
         DriverConfig().setup()
-        loginTemplate()
-    }
-
-    /** Каждый сценарий начинает с отдельного входа через браузер. Секрет берётся из окружения запуска. */
-    private fun loginTemplate() {
-        val password = requireNotNull(System.getenv("SHOP_ADMIN_PASSWORD")) {
-            "Для входа в магазин задайте SHOP_ADMIN_PASSWORD"
-        }
-        step("Входим в магазин как администратор") {
-            val page = LoginPage()
-            page.open()
-            page.signIn("admin", password)
-        }
     }
 
     /** Закрывает браузер и освобождает обработчик и имена элементов в Allure. Данные магазина сохраняются. */

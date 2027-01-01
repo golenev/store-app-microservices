@@ -1,6 +1,10 @@
 package org.golenev.tests.e2e_tests
 
+import com.codeborne.selenide.Selenide.open
+import com.codeborne.selenide.Selenide.webdriver
+import com.codeborne.selenide.WebDriverConditions.url
 import com.codeborne.selenide.WebDriverRunner.getSelenideProxy
+import com.codeborne.selenide.WebDriverRunner.getWebDriver
 import com.fasterxml.jackson.module.kotlin.readValue
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -14,8 +18,10 @@ import io.qameta.allure.Epic
 import io.qameta.allure.Feature
 import org.golenev.commondto.Submission
 import org.golenev.commondto.SubmitCart
+import org.golenev.config.Environment
 import org.golenev.db.tables.inventory.InventoryDao
 import org.golenev.db.tables.stockExpenses.StockExpensesDao
+import org.golenev.restapi.endpoints.StoreServiceDao
 import org.golenev.tests.BrowserTest
 import org.golenev.ui.config.captureNewCartId
 import org.golenev.ui.config.interceptRequestBody
@@ -25,8 +31,11 @@ import org.golenev.ui.pages.catalogPage
 import org.golenev.ui.pages.supplierPage
 import org.golenev.utils.JsonUtils
 import org.golenev.utils.step
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.openqa.selenium.Cookie
+import org.openqa.selenium.WebDriverException
 import java.util.UUID
 
 /**
@@ -37,6 +46,33 @@ import java.util.UUID
 @Feature("Остатки и оформление корзины")
 class HtmlE2ETest : BrowserTest() {
     private val storeId = "S-1"
+
+    /**
+     * Перед каждой покупкой получает новую cookie через API. Открывает общедоступный файл STORE,
+     * чтобы установить cookie на домене магазина до перехода на защищённую страницу поставщика.
+     * При отказе WebDriver сообщает только тип ошибки, поскольку команда может содержать JWT.
+     */
+    @BeforeEach
+    fun loginViaApiTemplate() {
+        step("Входим через API STORE и передаём cookie администратора в браузер") {
+            val access = StoreServiceDao().login("admin", Environment.ADMIN_PASSWORD)
+            val publicUrl = "${Environment.STORE_URL.trimEnd('/')}/shop.css"
+            open(publicUrl)
+            webdriver().shouldHave(url(publicUrl))
+            val cookie = Cookie.Builder(access.name, access.value)
+                .path(access.path)
+                .isHttpOnly(access.isHttpOnly)
+                .isSecure(access.isSecured)
+                .sameSite(access.sameSite)
+                .expiresOn(access.expiryDate)
+                .build()
+            try {
+                getWebDriver().manage().addCookie(cookie)
+            } catch (failure: WebDriverException) {
+                error("Не удалось установить cookie SHOP_ACCESS (${failure.javaClass.simpleName})")
+            }
+        }
+    }
 
     /**
      * E2E. Покупатель положил в корзину два кабеля по 120 ₽. После новой поставки он оформляет их уже по 240
