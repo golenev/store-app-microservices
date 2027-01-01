@@ -41,7 +41,12 @@ import java.util.UUID
 class UiOrderKafkaE2ETest : BrowserTest() {
     private val storeId = "S-1"
     private val topic = "store.order-submitted"
-    private val consumer = runService<OrderSubmitted>(ConsumerKafkaConfig(Environment.KAFKA_BOOTSTRAP, topic)) {
+    private val consumer = runService<OrderSubmitted>(
+        cfg = ConsumerKafkaConfig(
+            bootstrapServers = Environment.KAFKA_BOOTSTRAP,
+            awaitTopic = topic
+        )
+    ) {
         it.payload.submissionId
     }
 
@@ -53,10 +58,8 @@ class UiOrderKafkaE2ETest : BrowserTest() {
 
     /** Закрывает браузер и соединение с Kafka даже при ошибке. Поставки и покупки остаются в магазине. */
     override fun closeBrowser() {
-        try {
+        consumer.use {
             super.closeBrowser()
-        } finally {
-            consumer.close()
         }
     }
 
