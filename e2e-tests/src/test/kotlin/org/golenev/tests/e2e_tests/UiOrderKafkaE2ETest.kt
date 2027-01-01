@@ -41,7 +41,12 @@ import java.util.UUID
 class UiOrderKafkaE2ETest : BrowserTest() {
     private val storeId = "S-1"
     private val topic = "store.order-submitted"
-    private val consumer = runService<OrderSubmitted>(ConsumerKafkaConfig(Environment.KAFKA_BOOTSTRAP, topic)) {
+    private val consumer = runService<OrderSubmitted>(
+        cfg = ConsumerKafkaConfig(
+            bootstrapServers = Environment.KAFKA_BOOTSTRAP,
+            awaitTopic = topic
+        )
+    ) {
         it.payload.submissionId
     }
 
@@ -53,75 +58,8 @@ class UiOrderKafkaE2ETest : BrowserTest() {
 
     /** Закрывает браузер и соединение с Kafka даже при ошибке. Поставки и покупки остаются в магазине. */
     override fun closeBrowser() {
-        try {
+        consumer.use {
             super.closeBrowser()
-        } finally {
-            consumer.close()
-        }
-    }
-
-    /**
-     * E2E. Покупатель кладёт в корзину три кабеля по 120 ₽. До оформления в продаже десять кабелей, после
-     * покупки семь. По номеру заявки ищем в Kafka сообщение на 360 ₽. Запись в очереди магазина сохранится и в
-     * том случае, если отправителю не удалось передать сообщение в Kafka.
-     */
-    @Test
-    @AllureId("161")
-    @DisplayName("Из десяти кабелей купили три. В магазине осталось семь, в Kafka пришла заявка на 360 ₽")
-    fun shouldPublishCompleteOrderAfterUiDeliveryAndCheckout() {
-        val productId = UUID.randomUUID().toString()
-        val shortName = "Кабель USB-C «учебный»"
-        step("Отправляем поставку из десяти кабелей $productId по 100 ₽") {
-            supplierPage.open()
-            supplierPage.fill(productId, 10, "100.00", shortName, "Поставка для проверки заявки получателю")
-            supplierPage.send()
-        }
-        step("Проверяем, что цена кабеля рассчитана и кнопка «Сгенерировать UUID» недоступна") {
-            supplierPage.awaitPosted()
-            supplierPage.canGenerateProductId().shouldBe(false)
-        }
-        val cartId = step("Открываем каталог и запоминаем номер новой корзины") {
-            captureNewCartId(storeId) { catalogPage.open() }
-        }
-        val stockItemId = step("Проверяем, что в каталоге 10 кабелей $productId по 120 ₽") {
-            val card = catalogPage.awaitProduct(productId, 10, "120.00")
-            checkProductType(productId, ProductType.NON_FOOD)
-            card.stockItemId()
-        }
-        step("Добавляем в корзину три кабеля $productId") {
-            catalogPage.card(productId).add(3)
-        }
-        step("Проверяем, что три кабеля стоят 360 ₽, а в каталоге и базе магазина по-прежнему 10 кабелей") {
-            catalogPage.cart.awaitReadyToSubmit()
-            catalogPage.cart.item(stockItemId).shouldShow(shortName, "3 × 120.00 ₽ = 360.00 ₽")
-            catalogPage.cart.shouldHaveTotal("360.00")
-            catalogPage.awaitProduct(productId, 10, "120.00")
-            InventoryDao.findByStoreAndProduct(storeId, productId)
-                .shouldBe(InventoryRow(UUID.fromString(stockItemId), storeId, productId, 10))
-        }
-        val submission = step("Оформляем покупку трёх кабелей $productId") {
-            val body = interceptResponseBody(getSelenideProxy(), "/stores/$storeId/carts/$cartId/submit") {
-                catalogPage.cart.submit()
-                catalogPage.cart.awaitPublished()
-            }
-            JsonUtils.objectMapper.readValue<Submission>(body)
-        }
-        val record = step("Находим в Kafka сообщение о заявке ${submission.submissionId}") {
-            val messages = consumer.waitForKeyList(submission.submissionId, max = 1)
-            withClue("В топике $topic должно быть сообщение о заявке ${submission.submissionId}") { messages.shouldHaveSize(1) }
-            messages.single()
-        }
-        step("Сверяем номер заявки ${submission.submissionId}, состав покупки и сумму в сообщении") {
-            checkEnvelope(record, submission, cartId, "360.00")
-            withClue("В заявке должна быть одна строка с тремя кабелями") { record.value.payload.items.shouldHaveSize(1) }
-            checkLine(record.value.payload.items.single(), CartLine(stockItemId, productId, shortName, 3, "120.00", "360.00"))
-        }
-        step("Проверяем, что после покупки осталось семь кабелей $productId") {
-            catalogPage.refresh()
-            catalogPage.awaitProduct(productId, 7, "120.00")
-            InventoryDao.findByStoreAndProduct(storeId, productId)
-                .shouldBe(InventoryRow(UUID.fromString(stockItemId), storeId, productId, 7))
-            catalogPage.cart.shouldHaveTotal("360.00")
         }
     }
 
@@ -129,6 +67,10 @@ class UiOrderKafkaE2ETest : BrowserTest() {
      * E2E. Покупатель берёт два кабеля по 120 ₽ и адаптер за 625 ₽. Читаем из Kafka сообщение об этой покупке
      * и сверяем обе позиции и сумму 865 ₽. По сумме в базе магазина не заметим, если в Kafka ушли только
      * кабели.
+     *
+     * В обеих карточках проверяем категорию NON_FOOD. До оформления в каталоге и базе магазина должны
+     * оставаться все 10 кабелей и 4 адаптера. По конечным остаткам 8 и 3 нельзя определить, списал ли
+     * магазин товар при оформлении или раньше, когда покупатель добавил его в корзину.
      */
     @Test
     @AllureId("162")
@@ -159,15 +101,22 @@ class UiOrderKafkaE2ETest : BrowserTest() {
         val cartId = step("Открываем каталог и запоминаем номер новой корзины") {
             captureNewCartId(storeId) { catalogPage.open() }
         }
-        val firstStockId = step("Проверяем, что в каталоге 10 кабелей по 120 ₽") {
-            catalogPage.awaitProduct(firstProductId, 10, "120.00").stockItemId()
+        val firstStockId = step("Проверяем категорию кабеля и наличие 10 кабелей по 120 ₽") {
+            val card = catalogPage.awaitProduct(firstProductId, 10, "120.00")
+            checkProductType(firstProductId, ProductType.NON_FOOD)
+            card.stockItemId()
         }
-        val secondStockId = step("Проверяем, что в каталоге четыре адаптера по 625 ₽") {
-            catalogPage.awaitProduct(secondProductId, 4, "625.00").stockItemId()
+        val secondStockId = step("Проверяем категорию адаптера и наличие четырёх адаптеров по 625 ₽") {
+            val card = catalogPage.awaitProduct(secondProductId, 4, "625.00")
+            checkProductType(secondProductId, ProductType.NON_FOOD)
+            card.stockItemId()
         }
-        step("Кладём в одну корзину два кабеля и один адаптер") {
+        step("Кладём в корзину два кабеля и проверяем сумму 240 ₽") {
             catalogPage.card(firstProductId).add(2)
             catalogPage.cart.awaitReadyToSubmit()
+            catalogPage.cart.shouldHaveTotal("240.00")
+        }
+        step("Добавляем в ту же корзину один адаптер") {
             catalogPage.card(secondProductId).add(1)
             catalogPage.cart.awaitReadyToSubmit()
         }
@@ -176,6 +125,16 @@ class UiOrderKafkaE2ETest : BrowserTest() {
             cart.item(firstStockId).shouldShow(firstName, "2 × 120.00 ₽ = 240.00 ₽")
             cart.item(secondStockId).shouldShow(secondName, "1 × 625.00 ₽ = 625.00 ₽")
             cart.shouldHaveTotal("865.00")
+        }
+        step("Проверяем, что до оформления на витрине по-прежнему 10 кабелей и 4 адаптера") {
+            catalogPage.awaitProduct(firstProductId, 10, "120.00")
+            catalogPage.awaitProduct(secondProductId, 4, "625.00")
+        }
+        step("Проверяем, что до оформления в базе магазина осталось 10 кабелей и 4 адаптера") {
+            InventoryDao.findByStoreAndProduct(storeId, firstProductId)
+                .shouldBe(InventoryRow(UUID.fromString(firstStockId), storeId, firstProductId, 10))
+            InventoryDao.findByStoreAndProduct(storeId, secondProductId)
+                .shouldBe(InventoryRow(UUID.fromString(secondStockId), storeId, secondProductId, 4))
         }
         val submission = step("Оформляем покупку кабелей и адаптера") {
             val body = interceptResponseBody(getSelenideProxy(), "/stores/$storeId/carts/$cartId/submit") {
