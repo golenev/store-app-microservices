@@ -54,6 +54,7 @@ class HtmlE2ETest : BrowserTest() {
      * чтобы установить cookie на домене магазина до перехода на защищённую страницу поставщика.
      * Передаёт в запрос входа cookie и токен из ответа CSRF. Проверяет статус каждого ответа
      * до чтения данных, чтобы при отказе STORE была видна причина остановки.
+     * Для входа в браузере использует только имя и значение SHOP_ACCESS из ответа STORE.
      * Если WebDriver отклонил cookie, проверка сохраняет исходную причину отказа.
      */
     @BeforeEach
@@ -84,13 +85,7 @@ class HtmlE2ETest : BrowserTest() {
             val publicUrl = "${Environment.STORE_URL.trimEnd('/')}/shop.css"
             open(publicUrl)
             webdriver().shouldHave(url(publicUrl))
-            val cookie = Cookie.Builder(access.name, access.value)
-                .path(access.path)
-                .isHttpOnly(access.isHttpOnly)
-                .isSecure(access.isSecured)
-                .sameSite(access.sameSite)
-                .expiresOn(access.expiryDate)
-                .build()
+            val cookie = Cookie(access.name, access.value)
             shouldNotThrow<WebDriverException> {
                 getWebDriver().manage().addCookie(cookie)
             }
