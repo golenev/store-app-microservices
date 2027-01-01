@@ -72,7 +72,7 @@ STORE очищает данные сценариев в контейнере м�
 
 В 162 проверяем вход через форму. В начале `shouldPublishEveryLineOfUiOrderWithDifferentTariffs` тест открывает защищённую главную страницу, проверяет переход на страницу входа, вводит `admin` и пароль, нажимает «Войти». После возврата на главную проверяет кнопку «Выйти». Все действия видны в методе теста. [LoginPage](../e2e-tests/src/main/kotlin/org/golenev/ui/pages/LoginPage.kt) хранит элементы страницы.
 
-В 150, 165 и 151 вход служит подготовкой к покупке. Перед каждым сценарием `HtmlE2ETest.loginViaApiTemplate` получает через [API STORE](#обёртки-rest-assured) новую cookie для браузера. Каждый тест может выполняться отдельно от 162. Всем четырём нужен действующий пароль администратора в `SHOP_ADMIN_PASSWORD`.
+В 150, 165 и 151 вход служит подготовкой к покупке. Перед каждым сценарием `HtmlE2ETest.loginViaApiTemplate` получает через [API STORE](#вход-через-rest-assured) новую cookie для браузера. Каждый тест может выполняться отдельно от 162. Всем четырём нужен действующий пароль администратора в `SHOP_ADMIN_PASSWORD`.
 
 После входа все четыре сценария отправляют поставку в Москву через браузер. Ожидаемые цены заданы по [начальным ставкам](business-rules.md#категории-и-наценки) для `NON_FOOD`. Тесты ждут появления товара в STORE по его UUID, поскольку `POSTED` означает завершение расчёта в WAREHOUSE и не гарантирует доставку прихода.
 
@@ -90,19 +90,19 @@ STORE очищает данные сценариев в контейнере м�
 - [Прокси](../e2e-tests/src/main/kotlin/org/golenev/ui/config/ProxyConfig.kt) читает `cartId` из ответа на создание корзины браузером. В 162 он получает номер заявки из ответа на оформление. В 151 он сохраняет исходный ответ на оформление до подмены. Номер из ответа сверяем с записью о списании и с номером на странице после перезагрузки.
 - [DbFactory](../e2e-tests/src/main/kotlin/org/golenev/db/DbFactory.kt) подключается к STORE. `InventoryDao` ищет остаток по магазину и UUID товара, `StockExpensesDao` читает списания по идентификатору позиции. В БД тесты только читают данные. Для каждой поставки приложение формирует новый `deliveryId`. Поставки, корзины и заявки сохраняются после прогона.
 
-### Обёртки REST Assured
+### Вход через REST Assured
 
 Только `@BeforeEach` в `HtmlE2ETest` напрямую обращается к [API входа](../contract-tests/contracts/README.md#вход-администратора). Поставки и покупки во всех четырёх сценариях выполняет браузер.
 
-1. [StoreServiceDao.login](../e2e-tests/src/main/kotlin/org/golenev/restapi/endpoints/StoreServiceDao.kt) запрашивает `GET /auth/csrf`. Из ответа HTTP 200 берёт cookie `XSRF-TOKEN` и поле `token`.
-2. Вместе с логином и паролем отправляет в `POST /auth/login` эту cookie и значение `token` в заголовке `X-XSRF-TOKEN`. Проверяет HTTP 204 и наличие непустой cookie `SHOP_ACCESS`.
+[RequestSpecifications.store()](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/RequestSpecifications.kt) для каждого запроса создаёт отдельную спецификацию с адресом STORE, настройками JSON и таймаутами. Перенаправления отключены, поэтому DAO проверяет первый ответ сервиса.
+
+1. [StoreServiceDao.login](../e2e-tests/src/main/kotlin/org/golenev/restapi/endpoints/StoreServiceDao.kt) вызывает `get("/auth/csrf")` и проверяет `csrf.then().statusCode(200)`. Только после этого читает cookie `XSRF-TOKEN` и поле `token` из JSON.
+2. Для `POST /auth/login` DAO прикладывает cookie `XSRF-TOKEN`, записывает значение `token` в заголовок `X-XSRF-TOKEN`, а логин и пароль передаёт в теле запроса. После проверки `response.then().statusCode(204)` читает и возвращает непустую cookie `SHOP_ACCESS`.
 3. Тест открывает общедоступный `/shop.css` на том же адресе STORE и устанавливает через WebDriver полученную cookie. Теперь браузер отправляет её при открытии защищённой формы поставки. Срок и права JWT определяет STORE.
 
 Если сломается кнопка «Войти», это обнаружит 162. Если STORE отклонит пароль, остановятся все четыре сценария.
 
-Запросы выполняются через [BaseSpecification](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/BaseSpecification.kt), [RequestExecutor](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/RequestExecutor.kt) и [ResponseValidator](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/ResponseValidator.kt). На каждый вызов создаётся новая спецификация с настройками JSON и времени ожидания.
-
-У [StoreServiceDao](../e2e-tests/src/main/kotlin/org/golenev/restapi/endpoints/StoreServiceDao.kt) метод `submissionResponse` возвращает исходный ответ для проверки статуса и заголовков. Метод `submission` сначала проверяет HTTP 200 и затем читает `Submission`. При ответе 503 сразу виден неожиданный статус. Отдельных тестов этих методов в наборе нет.
+В 151 и 162 тесты читают [Submission](../e2e-tests/src/main/kotlin/org/golenev/commondto/Submission.kt) из ответа STORE на оформление через браузер. Дополнительного запроса к API для чтения заявки нет.
 
 ## Запуск
 

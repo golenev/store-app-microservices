@@ -55,7 +55,7 @@ class HtmlE2ETest : BrowserTest() {
     @BeforeEach
     fun loginViaApiTemplate() {
         step("Входим через API STORE и передаём cookie администратора в браузер") {
-            val access = StoreServiceDao().login("admin", Environment.ADMIN_PASSWORD)
+            val access = StoreServiceDao.login("admin", Environment.ADMIN_PASSWORD)
             val publicUrl = "${Environment.STORE_URL.trimEnd('/')}/shop.css"
             open(publicUrl)
             webdriver().shouldHave(url(publicUrl))

@@ -6,16 +6,18 @@ import io.restassured.config.ObjectMapperConfig
 import io.restassured.config.RestAssuredConfig
 import io.restassured.http.ContentType
 import io.restassured.specification.RequestSpecification
+import org.golenev.config.Environment
 import org.golenev.utils.JsonUtils
 
 /** Настройки JSON и времени ожидания для отдельных запросов к сервисам магазина. */
-object BaseSpecification {
+object RequestSpecifications {
     /**
-     * Создаёт новую спецификацию для [baseUri] без изменения глобальных настроек REST Assured.
+     * Создаёт новую спецификацию для [Environment.STORE_URL] без изменения глобальных настроек REST Assured.
+     * Заголовки, cookie и тело, которые добавил DAO, не переносятся в следующий запрос.
      * Подключение ограничено 15 секундами, ожидание данных при чтении 30 секундами.
      * При перенаправлении вызывающий код получает первый ответ сервиса.
      */
-    fun forService(baseUri: String): RequestSpecification {
+    fun store(): RequestSpecification {
         val client = HttpClientConfig.httpClientConfig()
             .setParam("http.connection.timeout", 15_000)
             .setParam("http.socket.timeout", 30_000)
@@ -23,7 +25,7 @@ object BaseSpecification {
             .jackson2ObjectMapperFactory { _, _ -> JsonUtils.objectMapper }
         return RestAssured.given()
             .config(RestAssuredConfig.config().httpClient(client).objectMapperConfig(mapper))
-            .baseUri(baseUri)
+            .baseUri(Environment.STORE_URL)
             .contentType(ContentType.JSON)
             .accept(ContentType.JSON)
             .redirects().follow(false)
