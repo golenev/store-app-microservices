@@ -50,12 +50,29 @@ class HtmlE2ETest : BrowserTest() {
     /**
      * Перед каждой покупкой получает новую cookie через API. Открывает общедоступный файл STORE,
      * чтобы установить cookie на домене магазина до перехода на защищённую страницу поставщика.
+     * Передаёт в запрос входа cookie и токен из ответа CSRF. Проверяет статус каждого ответа
+     * до чтения данных, чтобы при отказе STORE была видна причина остановки.
      * При отказе WebDriver сообщает только тип ошибки, поскольку команда может содержать JWT.
      */
     @BeforeEach
     fun loginViaApiTemplate() {
         step("Входим через API STORE и передаём cookie администратора в браузер") {
-            val access = StoreServiceDao.login("admin", Environment.ADMIN_PASSWORD)
+            val password = Environment.ADMIN_PASSWORD
+            val csrfResponse = StoreServiceDao.getCsrf()
+            csrfResponse.then().statusCode(200)
+            val csrfCookie = checkNotNull(csrfResponse.cookie("XSRF-TOKEN")) { "STORE не вернул cookie XSRF-TOKEN" }
+            val csrfToken = checkNotNull(csrfResponse.jsonPath().getString("token")) { "STORE не вернул токен CSRF" }
+
+            val loginResponse = StoreServiceDao.login(
+                username = "admin",
+                password = password,
+                csrfCookie = csrfCookie,
+                csrfToken = csrfToken
+            )
+            loginResponse.then().statusCode(204)
+            val access = loginResponse.detailedCookie("SHOP_ACCESS")
+            check(access != null && !access.value.isNullOrBlank()) { "STORE не вернул cookie SHOP_ACCESS после входа" }
+
             val publicUrl = "${Environment.STORE_URL.trimEnd('/')}/shop.css"
             open(publicUrl)
             webdriver().shouldHave(url(publicUrl))

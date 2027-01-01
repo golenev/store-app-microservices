@@ -94,11 +94,13 @@ STORE очищает данные сценариев в контейнере м�
 
 Только `@BeforeEach` в `HtmlE2ETest` напрямую обращается к [API входа](../contract-tests/contracts/README.md#вход-администратора). Поставки и покупки во всех четырёх сценариях выполняет браузер.
 
-[RequestSpecifications.store()](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/RequestSpecifications.kt) для каждого запроса создаёт отдельную спецификацию с адресом STORE, настройками JSON и таймаутами. Перенаправления отключены, поэтому DAO проверяет первый ответ сервиса.
+Каждый метод [StoreServiceDao](../e2e-tests/src/main/kotlin/org/golenev/restapi/endpoints/StoreServiceDao.kt) отправляет один запрос и возвращает исходный `Response` независимо от HTTP-статуса. [RequestSpecifications.store()](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/RequestSpecifications.kt) создаёт для него отдельную спецификацию с адресом STORE, настройками JSON и таймаутами. Перенаправления отключены, поэтому тест получает первый ответ сервиса.
 
-1. [StoreServiceDao.login](../e2e-tests/src/main/kotlin/org/golenev/restapi/endpoints/StoreServiceDao.kt) вызывает `get("/auth/csrf")` и проверяет `csrf.then().statusCode(200)`. Только после этого читает cookie `XSRF-TOKEN` и поле `token` из JSON.
-2. Для `POST /auth/login` DAO прикладывает cookie `XSRF-TOKEN`, записывает значение `token` в заголовок `X-XSRF-TOKEN`, а логин и пароль передаёт в теле запроса. После проверки `response.then().statusCode(204)` читает и возвращает непустую cookie `SHOP_ACCESS`.
-3. Тест открывает общедоступный `/shop.css` на том же адресе STORE и устанавливает через WebDriver полученную cookie. Теперь браузер отправляет её при открытии защищённой формы поставки. Срок и права JWT определяет STORE.
+Весь порядок входа виден в [HtmlE2ETest.loginViaApiTemplate](../e2e-tests/src/test/kotlin/org/golenev/tests/e2e_tests/HtmlE2ETest.kt).
+
+1. Тест читает пароль из `SHOP_ADMIN_PASSWORD` и вызывает `StoreServiceDao.getCsrf()`. После проверки HTTP 200 от `GET /auth/csrf` извлекает cookie `XSRF-TOKEN` и поле `token` из JSON.
+2. Тест передаёт полученные cookie и токен вместе с логином и паролем в `StoreServiceDao.login(...)`. В `POST /auth/login` DAO отправляет cookie `XSRF-TOKEN`, значение `token` в заголовке `X-XSRF-TOKEN` и учётные данные в теле запроса.
+3. Тест проверяет HTTP 204, извлекает cookie `SHOP_ACCESS` и проверяет, что её значение непустое. Открывает общедоступный `/shop.css` на том же адресе STORE и устанавливает cookie через WebDriver. Теперь браузер отправляет её при открытии защищённой формы поставки. Срок и права JWT определяет STORE.
 
 Если сломается кнопка «Войти», это обнаружит 162. Если STORE отклонит пароль, остановятся все четыре сценария.
 
