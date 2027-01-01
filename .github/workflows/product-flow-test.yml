@@ -57,7 +57,7 @@ jobs:
         run: google-chrome --version
       - name: Start application services
         run: docker compose up -d --build --wait --wait-timeout 180
-      - name: Run five Selenide E2E scenarios
+      - name: Запустить четыре сквозных сценария с Selenide
         working-directory: e2e-tests
         run: bash gradlew --no-daemon test
       - name: Build a standalone Allure report
