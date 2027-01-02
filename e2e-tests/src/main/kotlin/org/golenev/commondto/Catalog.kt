@@ -1,4 +1,7 @@
 package org.golenev.commondto
 
-/** Снимок каталога [storeId] на момент чтения. В [items] входят и распроданные товары. */
-internal data class Catalog(val storeId: String, val items: List<CatalogItem>)
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+
+/** Список позиций STORE на момент запроса, включая товары с нулевым остатком. */
+@JsonIgnoreProperties(ignoreUnknown = true)
+internal data class Catalog(val items: List<CatalogItem>)

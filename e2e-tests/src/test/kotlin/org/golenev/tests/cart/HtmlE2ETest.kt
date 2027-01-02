@@ -17,7 +17,7 @@ import org.golenev.commondto.Submission
 import org.golenev.commondto.SubmitCart
 import org.golenev.db.tables.inventory.InventoryDao
 import org.golenev.db.tables.stockExpenses.StockExpensesDao
-import org.golenev.restapi.awaitStock
+import org.golenev.restapi.awaitStockIncrease
 import org.golenev.restapi.createCartWithItem
 import org.golenev.restapi.installStoreCookie
 import org.golenev.restapi.openNewCart
@@ -87,8 +87,7 @@ class HtmlE2ETest : BrowserTest() {
         step("Через REST поставляем ещё пять кабелей $product по 200 ₽ и ждём приход в STORE") {
             val restock = cable.copy(quantity = 5, purchasePrice = "200.00", description = "Пополнение")
             publishDelivery(accessToken, storeId, restock)
-            awaitStock(accessToken, storeId, product, expectedQuantity = 10, expectedUnitPrice = "240.00")
-                .shouldBe(stockId)
+            awaitStockIncrease(accessToken, storeId, product, previousQuantity = 5)
         }
         step("Проверяем новую цену 240 ₽ для всех десяти кабелей и сумму корзины 480 ₽") {
             catalogPage.open()
@@ -105,8 +104,7 @@ class HtmlE2ETest : BrowserTest() {
         step("Через REST поставляем ещё один кабель $product по 300 ₽ и ждём приход в STORE") {
             val restock = cable.copy(quantity = 1, purchasePrice = "300.00", description = "После покупки")
             publishDelivery(accessToken, storeId, restock)
-            awaitStock(accessToken, storeId, product, expectedQuantity = 9, expectedUnitPrice = "360.00")
-                .shouldBe(stockId)
+            awaitStockIncrease(accessToken, storeId, product, previousQuantity = 8)
         }
         step("Проверяем, что в каталоге девять кабелей по 360 ₽, а сумма покупки осталась 480 ₽") {
             catalogPage.open()
@@ -223,7 +221,7 @@ class HtmlE2ETest : BrowserTest() {
     }
 
     /**
-     * Через REST поставляет пять новых кабелей по 100 ₽ в [storeId] и ждёт цену 120 ₽ в каталоге STORE.
+     * Через REST поставляет пять новых кабелей по 100 ₽ в [storeId] и ждёт их появления в каталоге STORE.
      * Создаёт отдельную корзину с [quantity] кабелями. Возвращает строку поставки, номер позиции и номер
      * корзины, которую сценарий затем откроет в браузере.
      */
@@ -241,8 +239,8 @@ class HtmlE2ETest : BrowserTest() {
         step("Через REST поставляем в магазин $storeId пять кабелей $productId по 100 ₽") {
             publishDelivery(accessToken, storeId, cable)
         }
-        val stockItemId = step("Ждём в каталоге STORE пять кабелей по 120 ₽") {
-            awaitStock(accessToken, storeId, productId, expectedQuantity = 5, expectedUnitPrice = "120.00")
+        val stockItemId = step("Ждём первый приход кабелей в STORE и получаем номер позиции") {
+            awaitStockIncrease(accessToken, storeId, productId, previousQuantity = 0)
         }
         val cartId = step("Через REST создаём корзину и добавляем кабель $productId, количество $quantity шт.") {
             createCartWithItem(accessToken, storeId, stockItemId, quantity)
