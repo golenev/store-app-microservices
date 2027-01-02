@@ -1,7 +1,7 @@
 package org.golenev.commondto
 
 /**
- * Номера после первой поставки и добавления товара в корзину.
- * [productId] задаёт поставщик, [stockItemId] читаем в карточке, [cartId] берём из ответа на создание корзины.
+ * Строка первой поставки [firstDelivery] сохраняет UUID и категорию товара для пополнений.
+ * [stockItemId] берём из каталога STORE, [cartId] из ответа на создание корзины.
  */
-internal data class PreparedCart(val productId: String, val stockItemId: String, val cartId: String)
+internal data class PreparedCart(val firstDelivery: DeliveryLine, val stockItemId: String, val cartId: String)

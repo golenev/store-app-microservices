@@ -30,4 +30,8 @@ object RequestSpecifications {
             .accept(ContentType.JSON)
             .redirects().follow(false)
     }
+
+    /** Передаёт JWT [accessToken] текущего сценария в заголовке одного запроса к STORE без cookie браузера. */
+    internal fun store(accessToken: String): RequestSpecification =
+        store().header("Authorization", "Bearer $accessToken")
 }

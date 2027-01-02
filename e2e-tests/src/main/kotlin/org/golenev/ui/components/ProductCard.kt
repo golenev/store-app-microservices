@@ -35,6 +35,9 @@ class ProductCard(private val root: SelenideElement, private val productId: Stri
     /** Возвращает текст остатка в видимой карточке, включая нулевой остаток. */
     fun stockText(): String = stock.shouldBe(visible).text
 
+    /** Читает показанную покупателю цену единицы товара вместе с обозначением валюты. */
+    fun priceText(): String = price.shouldBe(visible).text
+
     /** Возвращает доступность поля количества. Отсутствие поля считается ошибкой страницы. */
     fun canEditQuantity(): Boolean = input.shouldBe(visible).isEnabled
 
