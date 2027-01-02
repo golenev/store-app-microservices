@@ -1,4 +1,4 @@
-package org.golenev.tests.e2e_tests
+package org.golenev.commondto
 
 /**
  * Номера после первой поставки и добавления товара в корзину.

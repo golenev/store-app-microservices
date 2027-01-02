@@ -72,7 +72,7 @@ STORE очищает данные сценариев в контейнере м�
 
 В 162 проверяем вход через форму. В начале `shouldPublishEveryLineOfUiOrderWithDifferentTariffs` тест открывает защищённую главную страницу, проверяет переход на страницу входа, вводит `admin` и пароль, нажимает «Войти». После возврата на главную проверяет кнопку «Выйти». Все действия видны в методе теста. [LoginPage](../e2e-tests/src/main/kotlin/org/golenev/ui/pages/LoginPage.kt) хранит элементы страницы.
 
-В 150, 165 и 151 вход служит подготовкой к покупке. Перед каждым сценарием `HtmlE2ETest.loginViaApiTemplate` получает через [API STORE](#обёртки-rest-assured) новую cookie для браузера. Каждый тест может выполняться отдельно от 162. Всем четырём нужен действующий пароль администратора в `SHOP_ADMIN_PASSWORD`.
+В 150, 165 и 151 вход служит подготовкой к покупке. Перед каждым сценарием `HtmlE2ETest.prepareSession` вызывает `loginViaApiTemplate()`. Шаг получает через [API STORE](#вход-через-rest-assured) новую cookie для браузера. Каждый тест может выполняться отдельно от 162. Всем четырём нужен действующий пароль администратора в `SHOP_ADMIN_PASSWORD`.
 
 После входа все четыре сценария отправляют поставку в Москву через браузер. Ожидаемые цены заданы по [начальным ставкам](business-rules.md#категории-и-наценки) для `NON_FOOD`. Тесты ждут появления товара в STORE по его UUID, поскольку `POSTED` означает завершение расчёта в WAREHOUSE и не гарантирует доставку прихода.
 
@@ -83,26 +83,47 @@ STORE очищает данные сценариев в контейнере м�
 | 165 | Покупка всего остатка | Покупатель забрал последние пять кабелей за 600 ₽ и открыл новую корзину. Кабель всё ещё виден в каталоге, но выбрать количество и нажать «В корзину» нельзя. |
 | 151 | Покупатель не увидел подтверждения | Магазин уже списал один кабель из пяти. Покупатель обновляет страницу. Браузер повторяет запрос с тем же ключом и показывает номер первой заявки. В базе одно списание, в продаже осталось четыре кабеля. |
 
-- [UiOrderKafkaE2ETest](../e2e-tests/src/test/kotlin/org/golenev/tests/e2e_tests/UiOrderKafkaE2ETest.kt) проверяет сценарий 162. Тест начинает читать Kafka после входа и до первой поставки. Он находит `OrderSubmitted` по номеру заявки из ответа браузеру. Если проверить только конечные остатки, можно пропустить списание в момент добавления товаров в корзину.
-- [HtmlE2ETest](../e2e-tests/src/test/kotlin/org/golenev/tests/e2e_tests/HtmlE2ETest.kt) проверяет 150, 165 и 151. Чтобы покупатель не увидел подтверждения в сценарии 151, прокси подменяет ответ магазина. Так мы проверяем, сохранил ли браузер ключ запроса после перезагрузки. Функция `prepareCartTemplate` оформляет поставку пяти кабелей и добавляет нужное количество в корзину.
+### Где искать код сценария
+
+Слой `*Steps` агрегирует семантически близкие действия в одну законченную операцию тестового сценария. Он отвечает за порядок вызовов, передачу данных между ними, проверку промежуточных результатов и подготовку необходимого состояния системы. Составные операции размещаются в `*Steps` независимо от количества использований. Проверка бизнес-результата остаётся в тесте или в `*Assertions`.
+
+В `src/test/kotlin/org/golenev/tests` выбирайте пакет по проверяемой области. В `*Test.kt` видны исходные данные, действия и ожидаемый результат. В `*Assertions.kt` находятся вынесенные проверки. Простые действия и сравнения можно писать прямо в блоке [`step`](../e2e-tests/src/main/kotlin/org/golenev/utils/AllureStep.kt), который задаёт подпись в Allure.
+
+Все `*Steps.kt` находятся непосредственно в `src/main/kotlin/org/golenev/restapi` модуля `e2e-tests`. Функции сгруппированы по областям магазина. Шаги могут работать с браузером и вызывать HTTP DAO из `restapi/endpoints`. Результат шага доступен сценарию в `src/test`.
+
+| Область | Составные операции | Вынесенные проверки |
+| --- | --- | --- |
+| Вход | [AuthSteps.kt](../e2e-tests/src/main/kotlin/org/golenev/restapi/AuthSteps.kt) получает сессию администратора и передаёт её браузеру | Проверки ответов STORE входят в подготовку. Проверка входа через форму остаётся в 162 |
+| Корзина | [CartSteps.kt](../e2e-tests/src/main/kotlin/org/golenev/restapi/CartSteps.kt) готовит покупку и открывает новую корзину. [PreparedCart](../e2e-tests/src/main/kotlin/org/golenev/commondto/PreparedCart.kt) хранит номера товара, позиции и корзины | [CartAssertions.kt](../e2e-tests/src/test/kotlin/org/golenev/tests/cart/CartAssertions.kt) сверяет строку, итог и состояние новой корзины |
+| Поставка | [DeliverySteps.kt](../e2e-tests/src/main/kotlin/org/golenev/restapi/DeliverySteps.kt) повторяет поставку по закупочной цене из сценария 150 | Изменение цены и остатка проверяем в самом сценарии |
+| Каталог | Тест выбирает карточку товара на странице каталога | [CatalogAssertions.kt](../e2e-tests/src/test/kotlin/org/golenev/tests/catalog/CatalogAssertions.kt) сверяет категорию и доступность покупки при нулевом остатке |
+| Заявка | [OrderSteps.kt](../e2e-tests/src/main/kotlin/org/golenev/restapi/OrderSteps.kt) оформляет корзину в браузере и читает ответ магазина | [OrderAssertions.kt](../e2e-tests/src/test/kotlin/org/golenev/tests/order/OrderAssertions.kt) сверяет поля события Kafka и каждой позиции с ожиданиями из 162 |
+
+Шаг может остановить сценарий, если не удалось получить нужное состояние. Например, `openNewCart` нажимает кнопку и узнаёт номер новой корзины. Функция `checkNewCart` сравнивает его с предыдущим и проверяет, что корзина открыта и пуста. Повторный вызов проверки не создаёт ещё одну корзину. [Критерии ревью](../AGENTS.md#ревью-кода) учитывают границы функций и пользу обёрток.
+
+- [UiOrderKafkaE2ETest](../e2e-tests/src/test/kotlin/org/golenev/tests/order/UiOrderKafkaE2ETest.kt) проверяет сценарий 162. Тест начинает читать Kafka после входа и до первой поставки. Он находит `OrderSubmitted` по номеру заявки из ответа браузеру. Если проверить только конечные остатки, можно пропустить списание в момент добавления товаров в корзину.
+- [HtmlE2ETest](../e2e-tests/src/test/kotlin/org/golenev/tests/cart/HtmlE2ETest.kt) проверяет 150, 165 и 151. Чтобы покупатель не увидел подтверждения в сценарии 151, прокси подменяет ответ магазина. Так мы проверяем, сохранил ли браузер ключ запроса после перезагрузки. Функция `prepareCartTemplate` оформляет поставку пяти кабелей и добавляет нужное количество в корзину.
 - [BrowserTest](../e2e-tests/src/test/kotlin/org/golenev/tests/BrowserTest.kt) перед каждым сценарием вызывает [DriverConfig](../e2e-tests/src/main/kotlin/org/golenev/ui/config/DriverConfig.kt), после него закрывает браузер и освобождает обработчик Allure. В базовом классе входа нет.
 - [CatalogPage](../e2e-tests/src/main/kotlin/org/golenev/ui/pages/CatalogPage.kt) открывает и обновляет каталог. [ProductCard](../e2e-tests/src/main/kotlin/org/golenev/ui/components/ProductCard.kt) выбирает количество и добавляет товар. [Cart](../e2e-tests/src/main/kotlin/org/golenev/ui/components/Cart.kt) находит [CartItem](../e2e-tests/src/main/kotlin/org/golenev/ui/components/CartItem.kt) по номеру позиции `stockItemId`. В 162 проверяем, что два кабеля за 240 ₽ и адаптер за 625 ₽ показаны каждый в своей строке. Одной верной суммы 865 ₽ для этого недостаточно.
 - [Прокси](../e2e-tests/src/main/kotlin/org/golenev/ui/config/ProxyConfig.kt) читает `cartId` из ответа на создание корзины браузером. В 162 он получает номер заявки из ответа на оформление. В 151 он сохраняет исходный ответ на оформление до подмены. Номер из ответа сверяем с записью о списании и с номером на странице после перезагрузки.
 - [DbFactory](../e2e-tests/src/main/kotlin/org/golenev/db/DbFactory.kt) подключается к STORE. `InventoryDao` ищет остаток по магазину и UUID товара, `StockExpensesDao` читает списания по идентификатору позиции. В БД тесты только читают данные. Для каждой поставки приложение формирует новый `deliveryId`. Поставки, корзины и заявки сохраняются после прогона.
 
-### Обёртки REST Assured
+### Вход через REST Assured
 
-Только `@BeforeEach` в `HtmlE2ETest` напрямую обращается к [API входа](../contract-tests/contracts/README.md#вход-администратора). Поставки и покупки во всех четырёх сценариях выполняет браузер.
+Прямые обращения к [API входа](../contract-tests/contracts/README.md#вход-администратора) нужны только для подготовки в 150, 165 и 151. Поставки и покупки во всех четырёх сценариях выполняет браузер.
 
-1. [StoreServiceDao.login](../e2e-tests/src/main/kotlin/org/golenev/restapi/endpoints/StoreServiceDao.kt) запрашивает `GET /auth/csrf`. Из ответа HTTP 200 берёт cookie `XSRF-TOKEN` и поле `token`.
-2. Вместе с логином и паролем отправляет в `POST /auth/login` эту cookie и значение `token` в заголовке `X-XSRF-TOKEN`. Проверяет HTTP 204 и наличие непустой cookie `SHOP_ACCESS`.
-3. Тест открывает общедоступный `/shop.css` на том же адресе STORE и устанавливает через WebDriver полученную cookie. Теперь браузер отправляет её при открытии защищённой формы поставки. Срок и права JWT определяет STORE.
+Каждый метод [StoreServiceDao](../e2e-tests/src/main/kotlin/org/golenev/restapi/endpoints/StoreServiceDao.kt) отправляет один запрос и возвращает исходный `Response` независимо от HTTP-статуса. [RequestSpecifications.store()](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/RequestSpecifications.kt) создаёт для него отдельную спецификацию с адресом STORE, настройками JSON и таймаутами. Перенаправления отключены, поэтому тест получает первый ответ сервиса.
+
+В [AuthSteps.kt](../e2e-tests/src/main/kotlin/org/golenev/restapi/AuthSteps.kt) функция `loginViaApiTemplate` сначала вызывает `requestAdminAccess`, затем передаёт полученную cookie в `installStoreCookie`.
+
+1. Тест читает пароль из `SHOP_ADMIN_PASSWORD` и вызывает `StoreServiceDao.getCsrf()`. После проверки HTTP 200 от `GET /auth/csrf` извлекает cookie `XSRF-TOKEN` и поле `token` из JSON.
+2. Тест передаёт полученные cookie и токен вместе с логином и паролем в `StoreServiceDao.login(...)`. В `POST /auth/login` DAO отправляет cookie `XSRF-TOKEN`, значение `token` в заголовке `X-XSRF-TOKEN` и учётные данные в теле запроса.
+3. Тест проверяет HTTP 204, извлекает cookie `SHOP_ACCESS` и проверяет, что её значение непустое. Статусы и данные ответов проверяются матчерами Kotest. Если STORE вернул 401, в отчёте будет виден фактический статус. Если вернул 204 без cookie, упадёт проверка наличия `SHOP_ACCESS`.
+4. Тест открывает общедоступный `/shop.css` на том же адресе STORE и устанавливает через WebDriver `Cookie(access.name, access.value)`. Для входа нужны только имя и значение `SHOP_ACCESS`. В этих трёх сценариях тест не переносит и не проверяет атрибуты cookie из ответа STORE. Срок действия JWT по-прежнему проверяет STORE.
 
 Если сломается кнопка «Войти», это обнаружит 162. Если STORE отклонит пароль, остановятся все четыре сценария.
 
-Запросы выполняются через [BaseSpecification](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/BaseSpecification.kt), [RequestExecutor](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/RequestExecutor.kt) и [ResponseValidator](../e2e-tests/src/main/kotlin/org/golenev/restapi/config/ResponseValidator.kt). На каждый вызов создаётся новая спецификация с настройками JSON и времени ожидания.
-
-У [StoreServiceDao](../e2e-tests/src/main/kotlin/org/golenev/restapi/endpoints/StoreServiceDao.kt) метод `submissionResponse` возвращает исходный ответ для проверки статуса и заголовков. Метод `submission` сначала проверяет HTTP 200 и затем читает `Submission`. При ответе 503 сразу виден неожиданный статус. Отдельных тестов этих методов в наборе нет.
+В 151 и 162 тесты читают [Submission](../e2e-tests/src/main/kotlin/org/golenev/commondto/Submission.kt) из ответа STORE на оформление через браузер. Дополнительного запроса к API для чтения заявки нет.
 
 ## Запуск
 
@@ -138,6 +159,13 @@ docker compose up -d --build --wait
 ```
 
 В Linux после запуска стенда выполните `bash e2e-tests/gradlew -p e2e-tests test`. По умолчанию тесты используют STORE на `http://localhost:6789`, PostgreSQL на `localhost:34567` и Kafka на `localhost:9092`. Для настройки одного стенда используются `E2E_STORE_URL`, `E2E_POSTGRES_PORT` и `E2E_KAFKA`.
+
+Для выборочного прогона на готовом стенде выберите одну команду. Первая запускает 150, 165 и 151, вторая только 162. В старых отчётах о прогонах встречается прежний пакет `tests.e2e_tests`.
+
+```powershell
+.\e2e-tests\gradlew.bat -p e2e-tests test --tests org.golenev.tests.cart.HtmlE2ETest
+.\e2e-tests\gradlew.bat -p e2e-tests test --tests org.golenev.tests.order.UiOrderKafkaE2ETest
+```
 
 ### Отчёт Allure одним файлом
 

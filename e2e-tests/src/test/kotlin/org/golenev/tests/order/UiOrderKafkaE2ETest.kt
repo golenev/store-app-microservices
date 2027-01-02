@@ -1,13 +1,11 @@
-package org.golenev.tests.e2e_tests
+package org.golenev.tests.order
 
 import com.codeborne.selenide.Condition.visible
 import com.codeborne.selenide.Selenide.open
 import com.codeborne.selenide.Selenide.webdriver
 import com.codeborne.selenide.WebDriverConditions.url
 import com.codeborne.selenide.WebDriverConditions.urlStartingWith
-import com.codeborne.selenide.WebDriverRunner.getSelenideProxy
 import com.codeborne.selenide.WebDriverRunner.getWebDriver
-import com.fasterxml.jackson.module.kotlin.readValue
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
@@ -17,24 +15,23 @@ import io.qameta.allure.Feature
 import org.golenev.commondto.CartLine
 import org.golenev.commondto.OrderSubmitted
 import org.golenev.commondto.ProductType
-import org.golenev.commondto.Submission
 import org.golenev.config.Environment
 import org.golenev.db.tables.inventory.InventoryDao
 import org.golenev.db.tables.inventory.InventoryRow
+import org.golenev.restapi.submitOrder
 import org.golenev.tests.BrowserTest
+import org.golenev.tests.cart.shouldHaveTotal
+import org.golenev.tests.cart.shouldShow
+import org.golenev.tests.catalog.checkProductType
 import org.golenev.ui.config.captureNewCartId
-import org.golenev.ui.config.interceptResponseBody
 import org.golenev.ui.pages.LoginPage
 import org.golenev.ui.pages.catalogPage
 import org.golenev.ui.pages.supplierPage
-import org.golenev.utils.JsonUtils
-import org.golenev.utils.kafka.consumer.ConsumedMessage
 import org.golenev.utils.kafka.consumer.ConsumerKafkaConfig
 import org.golenev.utils.kafka.consumer.runService
 import org.golenev.utils.step
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import java.time.Instant
 import java.util.UUID
 
 /**
@@ -47,6 +44,8 @@ import java.util.UUID
 class UiOrderKafkaE2ETest : BrowserTest() {
     private val storeId = "S-1"
     private val topic = "store.order-submitted"
+
+    /** Начинает читать Kafka до первой поставки. Каждый тест слушает сообщения независимо от остальных. */
     private val consumer = runService<OrderSubmitted>(
         cfg = ConsumerKafkaConfig(
             bootstrapServers = Environment.KAFKA_BOOTSTRAP,
@@ -54,11 +53,6 @@ class UiOrderKafkaE2ETest : BrowserTest() {
         )
     ) {
         it.payload.submissionId
-    }
-
-    /** Начинает читать Kafka до первой поставки. Каждый тест слушает сообщения независимо от остальных. */
-    private fun startConsumer() {
-        consumer.start()
     }
 
     /** Закрывает браузер и соединение с Kafka даже при ошибке. Поставки и покупки остаются в магазине. */
@@ -100,7 +94,7 @@ class UiOrderKafkaE2ETest : BrowserTest() {
             webdriver().shouldHave(url("$storeUrl/index.html"))
             loginPage.logout.shouldBe(visible)
         }
-        startConsumer()
+        consumer.start()
 
         val firstProductId = UUID.randomUUID().toString()
         val secondProductId = UUID.randomUUID().toString()
@@ -163,11 +157,7 @@ class UiOrderKafkaE2ETest : BrowserTest() {
                 .shouldBe(InventoryRow(UUID.fromString(secondStockId), storeId, secondProductId, 4))
         }
         val submission = step("Оформляем покупку кабелей и адаптера") {
-            val body = interceptResponseBody(getSelenideProxy(), "/stores/$storeId/carts/$cartId/submit") {
-                catalogPage.cart.submit()
-                catalogPage.cart.awaitPublished()
-            }
-            JsonUtils.objectMapper.readValue<Submission>(body)
+            submitOrder(storeId, cartId)
         }
         val record = step("Находим в Kafka сообщение о заявке ${submission.submissionId} на оба товара") {
             val messages = consumer.waitForKeyList(submission.submissionId, max = 1)
@@ -175,7 +165,7 @@ class UiOrderKafkaE2ETest : BrowserTest() {
             messages.single()
         }
         step("Сверяем сумму и обе позиции заявки в любом порядке") {
-            checkEnvelope(record, submission, cartId, "865.00")
+            checkEnvelope(record, submission, storeId, cartId, topic, total = "865.00")
             val items = record.value.payload.items
             withClue("В заявке должно быть две строки") { items.shouldHaveSize(2) }
             withClue("В заявке должны быть и кабель, и адаптер, каждый в своей строке") {
@@ -194,65 +184,5 @@ class UiOrderKafkaE2ETest : BrowserTest() {
                 .shouldBe(InventoryRow(UUID.fromString(secondStockId), storeId, secondProductId, 3))
             catalogPage.cart.shouldHaveTotal("865.00")
         }
-    }
-
-    /** Проверяет, что в карточке товара [productId] покупатель видит категорию [productType]. */
-    private fun checkProductType(productId: String, productType: ProductType) {
-        catalogPage.card(productId).typeLabel().shouldBe(productType.label)
-    }
-
-    /** Сверяет магазин, корзину, сумму и данные события в Kafka с ответом на запрос оформления и условиями покупки. */
-    private fun checkEnvelope(record: ConsumedMessage<OrderSubmitted>, submission: Submission, cartId: String, total: String) {
-        val event = record.value
-        withClue("Топик Kafka для оформленных заявок") { record.topic.shouldBe(topic) }
-        withClue("Ключ сообщения Kafka должен совпадать с кодом магазина") { record.key.shouldBe(storeId) }
-        withClue("Магазин в ответе на запрос оформления") { submission.storeId.shouldBe(storeId) }
-        withClue("Номер корзины в ответе на запрос оформления") { submission.cartId.shouldBe(cartId) }
-        withClue("Идентификатор события в Kafka должен совпадать с тем, который вернул магазин") { event.eventId.shouldBe(submission.eventId) }
-        withClue("Тип события") { event.eventType.shouldBe("OrderSubmitted") }
-        withClue("Версия схемы") { event.schemaVersion.shouldBe(1) }
-        withClue("Код магазина в сообщении Kafka") { event.storeId.shouldBe(storeId) }
-        withClue("Время события должно совпадать со временем принятия заявки") { event.occurredAt.shouldBe(submission.acceptedAt) }
-        withClue("Идентификатор заявки") { event.payload.submissionId.shouldBe(submission.submissionId) }
-        withClue("Номер корзины в заявке") { event.payload.cartId.shouldBe(cartId) }
-        withClue("Время принятия заявки") { event.payload.acceptedAt.shouldBe(submission.acceptedAt) }
-        withClue("Общая сумма заявки") { event.payload.totalAmount.shouldBe(total) }
-        withClue("Валюта заявки") { event.payload.currency.shouldBe("RUB") }
-        withClue("Для номеров события, заявки и корзины нужны UUID в полном формате") {
-            UUID.fromString(event.eventId).toString().shouldBe(event.eventId)
-            UUID.fromString(event.payload.submissionId).toString().shouldBe(event.payload.submissionId)
-            UUID.fromString(event.payload.cartId).toString().shouldBe(event.payload.cartId)
-        }
-        withClue("Время принятия заявки должно быть записано в формате ISO 8601 в UTC") {
-            event.occurredAt.endsWith("Z").shouldBe(true)
-            Instant.parse(event.occurredAt).shouldBe(Instant.parse(event.payload.acceptedAt))
-        }
-        val json = JsonUtils.objectMapper.readTree(record.rawValue)
-        withClue("Сверяем поля сообщения со схемой события") {
-            json.fieldNames().asSequence().toSet().shouldBe(setOf("eventId", "eventType", "schemaVersion", "occurredAt", "storeId", "payload"))
-            json.get("schemaVersion").isIntegralNumber.shouldBe(true)
-        }
-        withClue("Сверяем поля заявки со схемой") {
-            json.get("payload").fieldNames().asSequence().toSet().shouldBe(setOf("submissionId", "cartId", "acceptedAt", "items", "totalAmount", "currency"))
-            json.get("payload").get("totalAmount").isTextual.shouldBe(true)
-        }
-        json.get("payload").get("items").forEach { line ->
-            withClue("Сверяем поля каждой позиции со схемой") {
-                line.fieldNames().asSequence().toSet().shouldBe(setOf("stockItemId", "productId", "shortName", "quantity", "unitPrice", "lineTotal"))
-                line.get("quantity").isIntegralNumber.shouldBe(true)
-                line.get("unitPrice").isTextual.shouldBe(true)
-                line.get("lineTotal").isTextual.shouldBe(true)
-            }
-        }
-    }
-
-    /** Сверяет код, название, количество, цену и сумму по товару в сообщении о покупке. */
-    private fun checkLine(actual: CartLine, expected: CartLine) {
-        withClue("Идентификатор позиции каталога для товара ${expected.productId}") { actual.stockItemId.shouldBe(expected.stockItemId) }
-        withClue("Код товара ${expected.productId} в заявке") { actual.productId.shouldBe(expected.productId) }
-        withClue("Название товара ${expected.productId} из каталога") { actual.shortName.shouldBe(expected.shortName) }
-        withClue("Количество товара ${expected.productId} в заказе") { actual.quantity.shouldBe(expected.quantity) }
-        withClue("Цена товара ${expected.productId} с наценкой") { actual.unitPrice.shouldBe(expected.unitPrice) }
-        withClue("Сумма за все единицы товара ${expected.productId}") { actual.lineTotal.shouldBe(expected.lineTotal) }
     }
 }
