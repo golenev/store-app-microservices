@@ -7,23 +7,27 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotBeBlank
+import io.kotest.matchers.string.shouldStartWith
 import io.qameta.allure.AllureId
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
+import org.golenev.commondto.PreparedCart
 import org.golenev.commondto.Submission
 import org.golenev.commondto.SubmitCart
 import org.golenev.db.tables.inventory.InventoryDao
 import org.golenev.db.tables.stockExpenses.StockExpensesDao
-import org.golenev.restapi.loginViaApiTemplate
+import org.golenev.restapi.installStoreCookie
 import org.golenev.restapi.openNewCart
-import org.golenev.restapi.prepareCartTemplate
+import org.golenev.restapi.requestAdminAccess
 import org.golenev.restapi.restockCable
 import org.golenev.tests.BrowserTest
 import org.golenev.tests.catalog.checkSoldOut
+import org.golenev.ui.config.captureNewCartId
 import org.golenev.ui.config.interceptRequestBody
 import org.golenev.ui.config.interceptSubmissionKeys
 import org.golenev.ui.config.replaceResponseBody
 import org.golenev.ui.pages.catalogPage
+import org.golenev.ui.pages.supplierPage
 import org.golenev.utils.JsonUtils
 import org.golenev.utils.step
 import org.junit.jupiter.api.BeforeEach
@@ -34,16 +38,27 @@ import java.util.UUID
 /**
  * Проверяем, что увидит покупатель, если изменится цена, закончится товар или не придёт подтверждение
  * покупки. Остатки и списания сверяем с базой магазина.
+ * Перед каждой покупкой начинает новую сессию администратора в браузере текущего теста.
  */
 @Epic("Учебный магазин")
 @Feature("Остатки и оформление корзины")
 class HtmlE2ETest : BrowserTest() {
     private val storeId = "S-1"
 
-    /** Перед каждой покупкой начинает новую сессию администратора в браузере текущего теста. */
+    /**
+     * Перед каждой покупкой получает новую cookie через API. Открывает общедоступный файл STORE,
+     * чтобы установить cookie на домене магазина до перехода на защищённую страницу поставщика.
+     * Передаёт в запрос входа cookie и токен из ответа CSRF. Проверяет статус каждого ответа
+     * до чтения данных, чтобы при отказе STORE была видна причина остановки.
+     * Для входа в браузере использует только имя и значение SHOP_ACCESS из ответа STORE.
+     * Если WebDriver отклонил cookie, проверка сохраняет исходную причину отказа.
+     */
     @BeforeEach
     fun prepareSession() {
-        loginViaApiTemplate()
+        step("Входим через API STORE и передаём cookie администратора в браузер") {
+            val access = requestAdminAccess()
+            installStoreCookie(access)
+        }
     }
 
     /**
@@ -55,7 +70,7 @@ class HtmlE2ETest : BrowserTest() {
     @AllureId("150")
     @DisplayName("Новая поставка меняет сумму в открытой корзине, а цена оформленной покупки остаётся прежней")
     fun priceSnapshot() {
-        val (product, stockId) = prepareCartTemplate(storeId, quantity = 2)
+        val (product, stockId) = prepareCartTemplate(quantity = 2)
         step("Проверяем, что два кабеля по 120 ₽ стоят 240 ₽") { catalogPage.cart.shouldHaveTotal("240.00") }
         step("Поставляем ещё пять кабелей $product по 200 ₽") {
             restockCable(product, quantity = 5, unitPrice = "200.00", description = "Пополнение")
@@ -95,7 +110,7 @@ class HtmlE2ETest : BrowserTest() {
     @AllureId("165")
     @DisplayName("Распроданный товар нельзя добавить в новую корзину")
     fun sellOut() {
-        val (product, _, firstCart) = prepareCartTemplate(storeId, quantity = 5)
+        val (product, _, firstCart) = prepareCartTemplate(quantity = 5)
         step("Покупаем все пять кабелей $product за 600 ₽") {
             catalogPage.cart.shouldHaveTotal("600.00")
             catalogPage.cart.submit()
@@ -124,7 +139,7 @@ class HtmlE2ETest : BrowserTest() {
     @AllureId("151")
     @DisplayName("После перезагрузки покупатель видит номер первой заявки, товар списан один раз")
     fun lostResponse() {
-        val (product, stockItemId, cartId) = prepareCartTemplate(storeId, quantity = 1)
+        val (product, stockItemId, cartId) = prepareCartTemplate(quantity = 1)
         val stockId = UUID.fromString(stockItemId)
         val path = "/stores/$storeId/carts/$cartId/submit"
         val proxy = getSelenideProxy()
@@ -175,5 +190,42 @@ class HtmlE2ETest : BrowserTest() {
             keys.first().shouldNotBeNull().shouldNotBeBlank()
             keys.last().shouldBe(keys.first())
         }
+    }
+
+    /**
+     * Поставляет пять единиц нового товара по 100 рублей через форму и ждёт цену 120 рублей в каталоге STORE.
+     * Добавляет [quantity] единиц в корзину и возвращает UUID товара. Остаток до оформления сохраняется.
+     * В карточке товара [productId] указывает [quantity] и сверяет цену в корзине с [expectedUnitPrice].
+     * Вместе с UUID возвращает номера позиции каталога и новой корзины для проверки покупки.
+     * Номер корзины читаем из ответа магазина [storeId] в этом браузере.
+     */
+    private fun prepareCartTemplate(quantity: Int): PreparedCart {
+        val productId = UUID.randomUUID().toString()
+        val expectedUnitPrice = "120.00"
+        step("Поставляем в магазин $storeId пять кабелей $productId по 100 ₽") {
+            supplierPage.open()
+            supplierPage.fill(productId, 5, "100.00", "Кабель", "Первая поставка")
+            supplierPage.send()
+            supplierPage.awaitPosted()
+            supplierPage.canGenerateProductId().shouldBe(false)
+        }
+        val cartId = step("Открываем каталог и запоминаем номер новой корзины") {
+            captureNewCartId(storeId) { catalogPage.open() }
+        }
+        val stockItemId = step("Проверяем, что в наличии пять кабелей по 120 ₽") {
+            catalogPage.awaitProduct(productId, 5, expectedUnitPrice).stockItemId()
+        }
+        step("Добавляем в корзину кабель $productId, количество $quantity шт.") {
+            catalogPage.card(productId).add(quantity)
+        }
+        step("Проверяем количество и цену кабелей в корзине и прежний остаток на витрине") {
+            val cart = catalogPage.cart
+            cart.awaitReadyToSubmit()
+            val item = cart.item(stockItemId)
+            item.name().shouldBe("Кабель")
+            item.details().shouldStartWith("$quantity × $expectedUnitPrice ₽")
+            catalogPage.awaitProduct(productId, 5, expectedUnitPrice)
+        }
+        return PreparedCart(productId, stockItemId, cartId)
     }
 }
