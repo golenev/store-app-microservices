@@ -1,7 +1,9 @@
 package org.golenev.tests.order
 
+import io.kotest.assertions.throwables.shouldNotThrowAny
 import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldEndWith
 import org.golenev.commondto.CartLine
 import org.golenev.commondto.OrderSubmitted
 import org.golenev.commondto.Submission
@@ -28,20 +30,22 @@ internal fun checkEnvelope(
     withClue("Тип события") { event.eventType.shouldBe("OrderSubmitted") }
     withClue("Версия схемы") { event.schemaVersion.shouldBe(1) }
     withClue("Код магазина в сообщении Kafka") { event.storeId.shouldBe(storeId) }
-    withClue("Время события должно совпадать со временем принятия заявки") { event.occurredAt.shouldBe(submission.acceptedAt) }
     withClue("Идентификатор заявки") { event.payload.submissionId.shouldBe(submission.submissionId) }
     withClue("Номер корзины в заявке") { event.payload.cartId.shouldBe(cartId) }
-    withClue("Время принятия заявки") { event.payload.acceptedAt.shouldBe(submission.acceptedAt) }
     withClue("Общая сумма заявки") { event.payload.totalAmount.shouldBe(total) }
     withClue("Валюта заявки") { event.payload.currency.shouldBe("RUB") }
     withClue("Для номеров события, заявки и корзины нужны UUID в полном формате") {
-        UUID.fromString(event.eventId).toString().shouldBe(event.eventId)
-        UUID.fromString(event.payload.submissionId).toString().shouldBe(event.payload.submissionId)
-        UUID.fromString(event.payload.cartId).toString().shouldBe(event.payload.cartId)
+        listOf(event.eventId, event.payload.submissionId, event.payload.cartId).forEach { id ->
+            val uuid = shouldNotThrowAny { UUID.fromString(id) }
+            uuid.toString().shouldBe(id)
+        }
     }
-    withClue("Время принятия заявки должно быть записано в формате ISO 8601 в UTC") {
-        event.occurredAt.endsWith("Z").shouldBe(true)
-        Instant.parse(event.occurredAt).shouldBe(Instant.parse(event.payload.acceptedAt))
+    val acceptedAt = withClue("Время принятия заявки в ответе STORE") { utcInstant(submission.acceptedAt) }
+    withClue("Время события в Kafka должно совпадать со временем принятия заявки") {
+        utcInstant(event.occurredAt).shouldBe(acceptedAt)
+    }
+    withClue("Время принятия заявки в Kafka должно совпадать с ответом STORE") {
+        utcInstant(event.payload.acceptedAt).shouldBe(acceptedAt)
     }
     val json = JsonUtils.objectMapper.readTree(record.rawValue)
     withClue("Сверяем поля сообщения со схемой события") {
@@ -60,6 +64,12 @@ internal fun checkEnvelope(
             line.get("lineTotal").isTextual.shouldBe(true)
         }
     }
+}
+
+/** Проверяет формат UTC с суффиксом Z и возвращает момент [value] для сравнения с точностью до наносекунд. */
+private fun utcInstant(value: String): Instant {
+    value.shouldEndWith("Z")
+    return shouldNotThrowAny { Instant.parse(value) }
 }
 
 /** Сверяет код, название, количество, цену и сумму по товару в сообщении о покупке. */

@@ -4,6 +4,9 @@ import com.codeborne.selenide.Condition.enabled
 import com.codeborne.selenide.Condition.value
 import com.codeborne.selenide.Condition.visible
 import com.codeborne.selenide.SelenideElement
+import io.kotest.assertions.withClue
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.string.shouldNotBeBlank
 import org.golenev.ui.allure.name
 
 /** Карточка [productId]. Все поля ищутся внутри [root] заново при каждой перерисовке каталога. */
@@ -14,16 +17,17 @@ class ProductCard(private val root: SelenideElement, private val productId: Stri
     private val addButton = root.find("button[type='submit']").name("Положить продукт $productId в корзину")
 
     /** Возвращает номер позиции [productId] в каталоге, чтобы сверить его с номером в сообщении о покупке. */
-    fun stockItemId(): String = requireNotNull(root.shouldBe(visible).find("form").getAttribute("data-stock")) {
-        "В карточке товара $productId нет номера позиции"
+    fun stockItemId(): String = withClue("В карточке товара $productId нет номера позиции") {
+        val id = root.shouldBe(visible).find("form").getAttribute("data-stock").shouldNotBeNull()
+        id.shouldNotBeBlank()
+        id
     }
 
     /** Возвращает видимую подпись категории товара. */
     fun typeLabel(): String = root.find(".product-type").name("Тип товара $productId").shouldBe(visible).text
 
-    /** При очередном опросе каталога проверяет наличие карточки с указанными количеством и ценой. */
-    internal fun shows(quantity: Int, unitPrice: String): Boolean =
-        root.isDisplayed && stock.text == "Доступно: $quantity" && price.text == "$unitPrice ₽"
+    /** Возвращает, видна ли карточка в уже загруженном каталоге, без ожидания и обновления страницы. */
+    fun isVisible(): Boolean = root.isDisplayed
 
     /** Задаёт итоговое количество [quantity] и нажимает кнопку в этой карточке. */
     fun add(quantity: Int) {

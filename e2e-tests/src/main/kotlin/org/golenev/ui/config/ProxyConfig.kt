@@ -2,6 +2,11 @@ package org.golenev.ui.config
 
 import com.codeborne.selenide.WebDriverRunner.getSelenideProxy
 import com.codeborne.selenide.proxy.SelenideProxyServer
+import io.kotest.assertions.throwables.shouldNotThrowAny
+import io.kotest.assertions.withClue
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotBeBlank
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -110,9 +115,14 @@ fun interceptResponseBody(
  */
 fun captureNewCartId(storeId: String, create: () -> Unit): String {
     val body = interceptResponseBody(getSelenideProxy(), "/stores/$storeId/carts", create)
-    val id = JsonUtils.objectMapper.readTree(body).required("cartId")
-    require(id.isTextual && id.textValue().isNotBlank()) { "Магазин $storeId не вернул номер новой корзины" }
-    return id.textValue()
+    return withClue("Ответ магазина $storeId должен содержать номер новой корзины") {
+        val cart = shouldNotThrowAny { JsonUtils.objectMapper.readTree(body) }
+        val id = cart.get("cartId").shouldNotBeNull()
+        id.isTextual.shouldBe(true)
+        val cartId = id.textValue()
+        cartId.shouldNotBeBlank()
+        cartId
+    }
 }
 
 /**

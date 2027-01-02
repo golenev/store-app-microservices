@@ -2,11 +2,12 @@ package org.golenev.tests.catalog
 
 import io.kotest.matchers.shouldBe
 import org.golenev.commondto.ProductType
+import org.golenev.ui.components.ProductCard
 import org.golenev.ui.pages.catalogPage
 
-/** Проверяет, что в карточке товара [productId] покупатель видит категорию [productType]. */
-internal fun checkProductType(productId: String, productType: ProductType) {
-    catalogPage.card(productId).typeLabel().shouldBe(productType.label)
+/** Проверяет, что в карточке товара покупатель видит категорию [productType]. */
+internal fun ProductCard.shouldShowType(productType: ProductType) {
+    typeLabel().shouldBe(productType.label)
 }
 
 /**
@@ -16,8 +17,13 @@ internal fun checkProductType(productId: String, productType: ProductType) {
 internal fun checkCatalogItem(productId: String, stockItemId: String, quantity: Int, unitPrice: String) {
     val card = catalogPage.card(productId)
     card.stockItemId().shouldBe(stockItemId)
-    card.stockText().shouldBe("Доступно: $quantity")
-    card.priceText().shouldBe("$unitPrice ₽")
+    card.shouldShowStock(quantity, unitPrice)
+}
+
+/** Сверяет остаток [quantity] и цену [unitPrice] в видимой карточке без обновления каталога. */
+internal fun ProductCard.shouldShowStock(quantity: Int, unitPrice: String) {
+    stockText().shouldBe("Доступно: $quantity")
+    priceText().shouldBe("$unitPrice ₽")
 }
 
 /** Проверяет, что при нулевом остатке нельзя выбрать количество и положить товар [productId] в открытую корзину. */

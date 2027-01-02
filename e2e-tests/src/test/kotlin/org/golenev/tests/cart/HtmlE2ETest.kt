@@ -2,6 +2,7 @@ package org.golenev.tests.cart
 
 import com.codeborne.selenide.WebDriverRunner.getSelenideProxy
 import com.fasterxml.jackson.module.kotlin.readValue
+import io.kotest.assertions.throwables.shouldNotThrowAny
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -27,6 +28,7 @@ import org.golenev.restapi.requestAdminAccess
 import org.golenev.tests.BrowserTest
 import org.golenev.tests.catalog.checkCatalogItem
 import org.golenev.tests.catalog.checkSoldOut
+import org.golenev.tests.catalog.shouldShowStock
 import org.golenev.ui.config.interceptRequestBody
 import org.golenev.ui.config.interceptSubmissionKeys
 import org.golenev.ui.config.replaceResponseBody
@@ -98,7 +100,8 @@ class HtmlE2ETest : BrowserTest() {
         step("Покупаем два кабеля и проверяем, что осталось восемь") {
             catalogPage.cart.submit()
             catalogPage.cart.awaitPublished()
-            catalogPage.awaitProduct(product, 8, "240.00")
+            catalogPage.awaitLoaded()
+            catalogPage.card(product).shouldShowStock(quantity = 8, unitPrice = "240.00")
             catalogPage.cart.shouldHaveTotal("480.00")
         }
         step("Через REST поставляем ещё один кабель $product по 300 ₽ и ждём приход в STORE") {
@@ -111,7 +114,8 @@ class HtmlE2ETest : BrowserTest() {
             checkCatalogItem(product, stockId, quantity = 9, unitPrice = "360.00")
             catalogPage.cart.item(stockId).shouldShow("Кабель", "2 × 240.00 ₽ = 480.00 ₽")
             catalogPage.cart.shouldHaveTotal("480.00")
-            val expenses = StockExpensesDao.findByStockItemId(UUID.fromString(stockId))
+            val stockUuid = shouldNotThrowAny { UUID.fromString(stockId) }
+            val expenses = StockExpensesDao.findByStockItemId(stockUuid)
             expenses.shouldHaveSize(1)
             expenses.single().quantity.shouldBe(2)
         }
@@ -139,7 +143,8 @@ class HtmlE2ETest : BrowserTest() {
             catalogPage.cart.awaitPublished()
         }
         step("Проверяем, что и в каталоге, и в базе магазина осталось 0 кабелей") {
-            catalogPage.awaitProduct(product, 0, "120.00")
+            catalogPage.awaitLoaded()
+            catalogPage.card(product).shouldShowStock(quantity = 0, unitPrice = "120.00")
             InventoryDao.findByStoreAndProduct(storeId, product).shouldNotBeNull().availableQuantity.shouldBe(0)
         }
         step("Открываем новую корзину и проверяем, что распроданный товар нельзя добавить") {
@@ -168,7 +173,7 @@ class HtmlE2ETest : BrowserTest() {
             checkCatalogItem(product, stockItemId, quantity = 5, unitPrice = "120.00")
             catalogPage.cart.item(stockItemId).shouldShow("Кабель", "1 × 120.00 ₽ = 120.00 ₽")
         }
-        val stockId = UUID.fromString(stockItemId)
+        val stockId = shouldNotThrowAny { UUID.fromString(stockItemId) }
         val path = "/stores/$storeId/carts/$cartId/submit"
         val proxy = getSelenideProxy()
         val keys = interceptSubmissionKeys(proxy, path) {
@@ -206,9 +211,11 @@ class HtmlE2ETest : BrowserTest() {
                 }
             }
             step("Сравниваем оба запроса и проверяем, что в магазине осталось четыре кабеля и одно списание") {
-                JsonUtils.objectMapper.readValue<SubmitCart>(originalBody).shouldBe(SubmitCart(1))
-                repeatedBody.shouldBe(originalBody)
-                catalogPage.awaitProduct(product, 4, "120.00")
+                val original = readSubmitRequest(originalBody)
+                original.shouldBe(SubmitCart(1))
+                readSubmitRequest(repeatedBody).shouldBe(original)
+                catalogPage.awaitLoaded()
+                catalogPage.card(product).shouldShowStock(quantity = 4, unitPrice = "120.00")
                 InventoryDao.findByStoreAndProduct(storeId, product).shouldNotBeNull().availableQuantity.shouldBe(4)
                 StockExpensesDao.findByStockItemId(stockId).shouldBe(listOf(expense))
             }
