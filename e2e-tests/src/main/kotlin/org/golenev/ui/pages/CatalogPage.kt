@@ -1,19 +1,15 @@
 package org.golenev.ui.pages
 
-import com.codeborne.selenide.Condition.attribute
 import com.codeborne.selenide.Condition.enabled
 import com.codeborne.selenide.Condition.visible
 import com.codeborne.selenide.Selenide
 import com.codeborne.selenide.Selenide.`$`
-import com.codeborne.selenide.SelenideWait
-import com.codeborne.selenide.WebDriverRunner
 import org.golenev.ui.allure.name
 import org.golenev.ui.components.Cart
 import org.golenev.ui.components.ProductCard
 
 /** Страница каталога и корзины хранит приватные CSS-локаторы. Сценарий вызывает действия и проверки, не получая DOM-элементы. */
 class CatalogPage {
-    private val cards = Selenide.`$$`("[data-product-id]").name("Карточки товаров каталога")
     private val newCart = `$`("#new-cart").name("Начать новую корзину")
     private val refresh = `$`("#refresh").name("Обновить каталог и корзину")
     val cart = Cart(`$`("#cart").name("Корзина покупателя"))
@@ -32,30 +28,19 @@ class CatalogPage {
 
     /** Возвращает карточку с кодом [productId]. Позиция в списке и совпадения названий не влияют на выбор. */
     fun card(productId: String): ProductCard {
-        val root = cards.findBy(attribute("data-product-id", productId)).name("Карточка продукта $productId")
+        val root = `$`("[data-product-id='$productId']").name("Карточка продукта $productId")
         return ProductCard(root, productId)
     }
 
-    /** Обновляет каталог, пока у товара [productId] не появятся остаток [quantity] и цена [unitPrice]. */
-    fun awaitProduct(productId: String, quantity: Int, unitPrice: String): ProductCard {
-        val card = card(productId)
-        SelenideWait(WebDriverRunner.getWebDriver(), 40_000, 500)
-            .withMessage("В каталоге ждём товар $productId в количестве $quantity шт. по $unitPrice ₽")
-            .until {
-                if (card.shows(quantity, unitPrice)) {
-                    true
-                } else {
-                    refresh()
-                    false
-                }
-            }
-        return card
+    /** Ждёт, пока страница завершит загрузку каталога и корзины и разблокирует кнопку обновления. */
+    fun awaitLoaded() {
+        refresh.shouldBe(visible, enabled.because("страница должна завершить загрузку каталога и корзины"))
     }
 
     /** Нажимает кнопку обновления каталога и корзины, не перезагружая страницу. */
     fun refresh() {
         refresh.shouldBe(visible, enabled.because("обновление каталога должно быть доступно после завершения предыдущего запроса")).click()
-        refresh.shouldBe(enabled.because("новый каталог должен загрузиться перед проверкой поставки"))
+        awaitLoaded()
     }
 
     /** Обновляет страницу в той же вкладке, чтобы браузер мог восстановить запрос из sessionStorage. */

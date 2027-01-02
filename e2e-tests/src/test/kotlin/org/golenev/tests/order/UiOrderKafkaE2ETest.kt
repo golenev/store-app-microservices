@@ -6,6 +6,7 @@ import com.codeborne.selenide.Selenide.webdriver
 import com.codeborne.selenide.WebDriverConditions.url
 import com.codeborne.selenide.WebDriverConditions.urlStartingWith
 import com.codeborne.selenide.WebDriverRunner.getWebDriver
+import io.kotest.assertions.throwables.shouldNotThrowAny
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
@@ -22,7 +23,8 @@ import org.golenev.restapi.submitOrder
 import org.golenev.tests.BrowserTest
 import org.golenev.tests.cart.shouldHaveTotal
 import org.golenev.tests.cart.shouldShow
-import org.golenev.tests.catalog.checkProductType
+import org.golenev.tests.catalog.shouldShowStock
+import org.golenev.tests.catalog.shouldShowType
 import org.golenev.ui.config.captureNewCartId
 import org.golenev.ui.pages.LoginPage
 import org.golenev.ui.pages.catalogPage
@@ -30,6 +32,7 @@ import org.golenev.ui.pages.supplierPage
 import org.golenev.utils.kafka.consumer.ConsumerKafkaConfig
 import org.golenev.utils.kafka.consumer.runService
 import org.golenev.utils.step
+import org.golenev.utils.untilAsserted
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.util.UUID
@@ -121,23 +124,33 @@ class UiOrderKafkaE2ETest : BrowserTest() {
         val cartId = step("Открываем каталог и запоминаем номер новой корзины") {
             captureNewCartId(storeId) { catalogPage.open() }
         }
+        val cable = catalogPage.card(firstProductId)
+        val adapter = catalogPage.card(secondProductId)
+        step("Ждём обе поставки на витрине") {
+            if (cable.isVisible() && adapter.isVisible()) return@step
+            untilAsserted("В каталоге ждём кабель $firstProductId и адаптер $secondProductId") {
+                catalogPage.refresh()
+                withClue("Карточка кабеля") { cable.isVisible().shouldBe(true) }
+                withClue("Карточка адаптера") { adapter.isVisible().shouldBe(true) }
+            }
+        }
         val firstStockId = step("Проверяем категорию кабеля и наличие 10 кабелей по 120 ₽") {
-            val card = catalogPage.awaitProduct(firstProductId, 10, "120.00")
-            checkProductType(firstProductId, ProductType.NON_FOOD)
-            card.stockItemId()
+            cable.shouldShowStock(quantity = 10, unitPrice = "120.00")
+            cable.shouldShowType(ProductType.NON_FOOD)
+            cable.stockItemId()
         }
         val secondStockId = step("Проверяем категорию адаптера и наличие четырёх адаптеров по 625 ₽") {
-            val card = catalogPage.awaitProduct(secondProductId, 4, "625.00")
-            checkProductType(secondProductId, ProductType.NON_FOOD)
-            card.stockItemId()
+            adapter.shouldShowStock(quantity = 4, unitPrice = "625.00")
+            adapter.shouldShowType(ProductType.NON_FOOD)
+            adapter.stockItemId()
         }
         step("Кладём в корзину два кабеля и проверяем сумму 240 ₽") {
-            catalogPage.card(firstProductId).add(2)
+            cable.add(2)
             catalogPage.cart.awaitReadyToSubmit()
             catalogPage.cart.shouldHaveTotal("240.00")
         }
         step("Добавляем в ту же корзину один адаптер") {
-            catalogPage.card(secondProductId).add(1)
+            adapter.add(1)
             catalogPage.cart.awaitReadyToSubmit()
         }
         step("Проверяем обе строки корзины и общую стоимость покупки 865 ₽") {
@@ -147,17 +160,22 @@ class UiOrderKafkaE2ETest : BrowserTest() {
             cart.shouldHaveTotal("865.00")
         }
         step("Проверяем, что до оформления на витрине по-прежнему 10 кабелей и 4 адаптера") {
-            catalogPage.awaitProduct(firstProductId, 10, "120.00")
-            catalogPage.awaitProduct(secondProductId, 4, "625.00")
+            cable.shouldShowStock(quantity = 10, unitPrice = "120.00")
+            adapter.shouldShowStock(quantity = 4, unitPrice = "625.00")
         }
+        val firstStockUuid = shouldNotThrowAny { UUID.fromString(firstStockId) }
+        val secondStockUuid = shouldNotThrowAny { UUID.fromString(secondStockId) }
         step("Проверяем, что до оформления в базе магазина осталось 10 кабелей и 4 адаптера") {
             InventoryDao.findByStoreAndProduct(storeId, firstProductId)
-                .shouldBe(InventoryRow(UUID.fromString(firstStockId), storeId, firstProductId, 10))
+                .shouldBe(InventoryRow(firstStockUuid, storeId, firstProductId, 10))
             InventoryDao.findByStoreAndProduct(storeId, secondProductId)
-                .shouldBe(InventoryRow(UUID.fromString(secondStockId), storeId, secondProductId, 4))
+                .shouldBe(InventoryRow(secondStockUuid, storeId, secondProductId, 4))
         }
         val submission = step("Оформляем покупку кабелей и адаптера") {
             submitOrder(storeId, cartId)
+        }
+        step("Проверяем подтверждение публикации на странице") {
+            catalogPage.cart.awaitPublished()
         }
         val record = step("Находим в Kafka сообщение о заявке ${submission.submissionId} на оба товара") {
             val messages = consumer.waitForKeyList(submission.submissionId, max = 1)
@@ -175,13 +193,13 @@ class UiOrderKafkaE2ETest : BrowserTest() {
             checkLine(items.single { it.productId == secondProductId }, CartLine(secondStockId, secondProductId, secondName, 1, "625.00", "625.00"))
         }
         step("Проверяем, что осталось восемь кабелей и три адаптера") {
-            catalogPage.refresh()
-            catalogPage.awaitProduct(firstProductId, 8, "120.00")
-            catalogPage.awaitProduct(secondProductId, 3, "625.00")
+            catalogPage.awaitLoaded()
+            cable.shouldShowStock(quantity = 8, unitPrice = "120.00")
+            adapter.shouldShowStock(quantity = 3, unitPrice = "625.00")
             InventoryDao.findByStoreAndProduct(storeId, firstProductId)
-                .shouldBe(InventoryRow(UUID.fromString(firstStockId), storeId, firstProductId, 8))
+                .shouldBe(InventoryRow(firstStockUuid, storeId, firstProductId, 8))
             InventoryDao.findByStoreAndProduct(storeId, secondProductId)
-                .shouldBe(InventoryRow(UUID.fromString(secondStockId), storeId, secondProductId, 3))
+                .shouldBe(InventoryRow(secondStockUuid, storeId, secondProductId, 3))
             catalogPage.cart.shouldHaveTotal("865.00")
         }
     }
