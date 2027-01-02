@@ -1,21 +1,19 @@
 package org.golenev.restapi
 
 import com.fasterxml.jackson.module.kotlin.readValue
-import io.kotest.assertions.withClue
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import org.awaitility.Awaitility.await
-import org.awaitility.core.ConditionTimeoutException
+import io.restassured.response.Response
 import org.golenev.commondto.Catalog
 import org.golenev.restapi.endpoints.StoreServiceDao
 import org.golenev.utils.JsonUtils
-import java.time.Duration
+import org.golenev.utils.untilAsserted
 
 /**
  * Читает каталог [storeId] с JWT [accessToken], пока остаток [productId] не превысит [previousQuantity].
- * Первый запрос выполняет сразу. Если остаток ещё не вырос, повторяет запрос через 500 мс.
- * Возвращает номер позиции для добавления в корзину. При отказе STORE или отсутствии прихода
- * за 40 секунд прерывает подготовку. Точную цену и количество покупатель увидит на витрине.
+ * Возвращает номер позиции из того же ответа. При отказе STORE выходит из ожидания
+ * и проверяет статус вне [untilAsserted], чтобы не повторять запрос при ошибке HTTP.
+ * Точную цену и количество покупатель увидит на витрине.
  */
 internal fun awaitStockIncrease(
     accessToken: String,
@@ -23,24 +21,17 @@ internal fun awaitStockIncrease(
     productId: String,
     previousQuantity: Int
 ): String {
-    val item = try {
-        await()
-            .pollInSameThread()
-            .pollDelay(Duration.ZERO)
-            .pollInterval(Duration.ofMillis(500))
-            .atMost(Duration.ofSeconds(40))
-            .until({
-                val response = StoreServiceDao.getCatalog(accessToken, storeId)
-                response.statusCode.shouldBe(200)
-                val catalog = JsonUtils.objectMapper.readValue<Catalog>(response.asByteArray())
-                catalog.items.firstOrNull {
-                    it.productId == productId && it.availableQuantity > previousQuantity
-                }
-            }, { it != null })
-    } catch (_: ConditionTimeoutException) {
-        null
+    lateinit var response: Response
+    lateinit var stockItemId: String
+    untilAsserted("В $storeId не вырос остаток товара $productId. До поставки было $previousQuantity шт.") {
+        response = StoreServiceDao.getCatalog(accessToken, storeId)
+        if (response.statusCode != 200) return@untilAsserted
+
+        val catalog = JsonUtils.objectMapper.readValue<Catalog>(response.asByteArray())
+        stockItemId = catalog.items.firstOrNull {
+            it.productId == productId && it.availableQuantity > previousQuantity
+        }.shouldNotBeNull().stockItemId
     }
-    return withClue("В $storeId за 40 секунд не вырос остаток товара $productId. До поставки было $previousQuantity шт.") {
-        item.shouldNotBeNull().stockItemId
-    }
+    response.statusCode.shouldBe(200)
+    return stockItemId
 }
