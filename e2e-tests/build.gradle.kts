@@ -9,6 +9,7 @@ dependencies {
     implementation("io.kotest:kotest-assertions-core:5.9.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
     implementation(platform("org.springframework.boot:spring-boot-dependencies:3.2.9"))
+    implementation("org.awaitility:awaitility")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
     implementation("org.apache.kafka:kafka-clients")
